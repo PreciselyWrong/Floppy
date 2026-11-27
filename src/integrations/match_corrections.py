@@ -32,6 +32,7 @@ from app.public_errors import PublicMessageError
 from app.services.tracker_fold import USER_SCALAR_FIELDS
 from integrations.external_references import save_correction
 from lists.models import CustomListItem, ListRecommendation
+from users.models import HomePinnedItem
 
 
 class InvalidMatchCorrectionError(PublicMessageError, ValueError):
@@ -420,7 +421,7 @@ def _move_unique_state(
 
 
 def _move_relations(user, source_item, destination_item):
-    """Move only this user's collection, playback, tags, and list state."""
+    """Move only this user's collection, playback, tags, Home pin and list state."""
     CollectionEntry.objects.filter(user=user, item=source_item).update(
         item=destination_item
     )
@@ -463,6 +464,12 @@ def _move_relations(user, source_item, destination_item):
             tag.delete()
         else:
             ItemTag.objects.filter(pk=tag.pk).update(item=destination_item)
+
+    pins = HomePinnedItem.objects.filter(user=user, item=source_item)
+    if HomePinnedItem.objects.filter(user=user, item=destination_item).exists():
+        pins.delete()
+    else:
+        pins.update(item=destination_item)
 
     for list_item in list(
         CustomListItem.objects.filter(_user_list_filter(user), item=source_item),
