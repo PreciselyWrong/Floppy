@@ -86,6 +86,7 @@ const DEFAULT_LABELS = {
   lastPlay: 'Last Play',
   today: 'Today',
   notAvailable: '--',
+  highlightsCarousel: 'Highlights carousel',
   selectedTypes: 'types selected',
   rangeSelected: 'range selected',
 };
@@ -350,6 +351,7 @@ export function StatisticsHighlights({ model, labels, palette, onSelectHighlight
   const pageWidth = trackWidth || width - 48;
   return <View>
     <ScrollView ref={scrollRef} horizontal
+      role="region" aria-label={copy.highlightsCarousel} tabIndex={0}
       showsHorizontalScrollIndicator={false}
       pagingEnabled
       onMomentumScrollEnd={event => {

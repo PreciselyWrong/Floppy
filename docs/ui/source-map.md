@@ -517,6 +517,8 @@ Status: `Legacy`
 ## DETAIL
 
 The game Time card is shared through `frontend/ui/People.jsx` (`MediumExtras`).
+Person credit cards add age at credit and known-for posters (`PersonCreditFooter`),
+and the person hero an age line, from `_people_cast_props` and `_person_hero_props`.
 The expandable breakdown shows each channel's duration, a middle dot and its share.
 Web uses `src/users/templatetags/ui_tags.py` and `frontend/ui/mountPeople.jsx`,
 with `game_lengths_section.html` as the Time to Beat server fallback.

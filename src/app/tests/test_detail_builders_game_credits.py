@@ -2,8 +2,8 @@ from datetime import UTC, datetime
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.template.loader import render_to_string
 from django.test import SimpleTestCase, TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from app.detail_builders import _build_detail_person_rows, build_detail_link_sections
@@ -17,6 +17,7 @@ from app.models import (
     Sources,
     Status,
 )
+from users.templatetags.ui_tags import _people_cast_props
 
 
 class DetailSeasonRowTests(SimpleTestCase):
@@ -294,27 +295,33 @@ class DetailPersonCreditEnrichmentTests(TestCase):
             ],
         }
 
-        html = render_to_string(
-            "app/components/person_card_inline.html",
-            {
-                "person": person_row,
-                "media": {"source": Sources.TMDB.value},
-                "user": self.user,
-                "IMG_NONE": settings.IMG_NONE,
-            },
+        props = _people_cast_props(
+            {"user": self.user},
+            {"title": "Cast", "items": [person_row]},
+            Sources.TMDB.value,
+            "",
         )
 
-        self.assertLess(
-            html.index('src="https://example.com/person.jpg"'),
-            html.index("Age 33"),
+        item = props["items"][0]
+        self.assertEqual(item["imageUrl"], "https://example.com/person.jpg")
+        self.assertEqual(item["ageLabel"], "Age 33")
+        self.assertEqual(item["knownFor"]["label"], "Your history")
+        self.assertEqual(
+            [(entry["title"], entry["imageUrl"]) for entry in item["knownFor"]["entries"]],
+            [("Watched One", "https://example.com/movie.jpg")],
         )
-        self.assertLess(html.index("Age 33"), html.index("Your history"))
-        self.assertIn("Watched One", html)
-        self.assertIn('data-person-credit-card="true"', html)
-        self.assertIn('data-person-credit-details="true"', html)
-        self.assertIn('data-person-credit-known-for="true"', html)
-        self.assertNotIn("mt-auto", html)
-        self.assertNotIn("search-result-card", html)
+        self.assertEqual(
+            item["knownFor"]["entries"][0]["href"],
+            reverse(
+                "media_details",
+                kwargs={
+                    "source": Sources.TMDB.value,
+                    "media_type": MediaTypes.MOVIE.value,
+                    "media_id": "watched-1",
+                    "title": "watched-one",
+                },
+            ),
+        )
 
 
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { mountRoot } from '../settings/root';
 import { PeopleView } from '../pages/PeopleView';
+import { PersonCreditFooter } from './People';
 import { ListPeople } from './ListPeople';
 import { personCardModel } from './cardModels';
 import { MediaCard } from './MediaCard.web';
@@ -110,7 +111,10 @@ function CastRail({ props, palette }) {
     palette={palette}
     web
     castWidth={width}
-    renderPersonCard={person => <MediaCard variant="grid" model={personCardModel(person)} />}
+    renderPersonCard={person => <>
+      <MediaCard variant="grid" model={personCardModel(person)} />
+      <PersonCreditFooter person={person} palette={palette} />
+    </>}
     viewAll={viewAll}
     collapsible={Boolean(props.collapseKey)}
     collapsed={props.collapseKey ? collapsed : undefined}

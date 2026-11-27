@@ -29,6 +29,7 @@ from app.models import (
     Sources,
     Status,
 )
+from users.templatetags.ui_tags import _people_cast_props
 
 TEMPLATES_DIR = Path(settings.BASE_DIR) / "templates"
 CARD_TEMPLATE = "app/components/media_card.html"
@@ -567,23 +568,25 @@ class CardProfileContractTest(TestCase):
         }
         request = RequestFactory().get("/")
         request.user = user
-        content = render_to_string(
-            "app/components/person_card_inline.html",
+        props = _people_cast_props(
+            {"user": user, "request": request},
             {
-                "user": user,
-                "person": {
-                    "name": "Credit Name",
-                    "role": "Director",
-                    "age_at_credit": 32,
-                },
-                "media": {"source": Sources.TMDB.value},
-                "IMG_NONE": "/static/img/placeholder.png",
+                "title": "Cast",
+                "items": [
+                    {
+                        "name": "Credit Name",
+                        "role": "Director",
+                        "age_at_credit": 32,
+                    },
+                ],
             },
-            request=request,
+            Sources.TMDB.value,
+            "",
         )
-        self.assertNotIn("Director", content)
-        self.assertIn("Age 32", content)
-        self.assertIn('alt="Credit Name"', content)
+        item = props["items"][0]
+        self.assertEqual(item["cardLines"], [])
+        self.assertEqual(item["ageLabel"], "Age 32")
+        self.assertEqual(item["name"], "Credit Name")
 
     def test_inventory_templates_read_the_profile(self):
         """Every listed card calls the shared line tag."""
