@@ -37,6 +37,7 @@ from app.models import Item, MediaTypes, Sources, Status
 from app.providers import tmdb
 from app.services import metadata_resolution
 from app.stats_music import COUNTRY_NAME_MAP
+from users.branding import brand_logo_model
 from users.media_type_chips import media_type_chip_preferences
 from users.models import ALL_SEARCH_TYPE, HISTORY_VIEW_TYPE, TimeFormatChoices
 from users.templatetags.user_tags import (
@@ -2590,17 +2591,15 @@ def shell_topbar_react(context, public=False):
 
 
 def _shell_logo(user):
-    mono = bool(
-        user
-        and user.is_authenticated
-        and getattr(user, "logo_style", "") == "monochrome"
-    )
+    branding = brand_logo_model(user)
     return {
         "src": static(
-            "img/floppy-logo-white.png" if mono else "img/floppy-logo.png",
+            "img/floppy-logo-white.png"
+            if branding["mono"]
+            else "img/floppy-logo.png",
         ),
         "alt": "Floppy",
-        "mono": mono,
+        **branding,
     }
 
 

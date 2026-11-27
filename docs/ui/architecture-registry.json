@@ -4100,6 +4100,26 @@
           "evidence": "Compiled by the Expo export; no runtime pass."
         }
       }
+    },
+    "frontend/ui/Brand.jsx": {
+      "components": [
+        "Brand"
+      ],
+      "register": "SHELL",
+      "verification": {
+        "web": {
+          "status": "unverified",
+          "evidence": "Render-tested in node with the React Native stub (wordmark, image, hidden focus reveal); no browser pass."
+        },
+        "ios": {
+          "status": "unverified",
+          "evidence": "Bundles with the shared sidebar; native adapters do not pass logo.brand, so it is not rendered there."
+        },
+        "android": {
+          "status": "unverified",
+          "evidence": "Bundles with the shared sidebar; native adapters do not pass logo.brand, so it is not rendered there."
+        }
+      }
     }
   },
   "legacy": {},
@@ -6600,6 +6620,10 @@
     "frontend/ui/mountRatingScaleEditor.jsx": {
       "register": "RATING",
       "purpose": "Opens the shared rating scale editor from the Preferences Rating Scale menu and saves through /api/v1/user/rating-scales/."
+    },
+    "frontend/ui/mountBrandStyle.js": {
+      "register": "SHELL",
+      "purpose": "Browser paint for the shared Brand component: wordmark font stacks and glyph-clipped gradient fills matching the server .brand-wordmark rules."
     }
   }
 }

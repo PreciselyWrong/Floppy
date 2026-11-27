@@ -65,6 +65,53 @@ class SidebarModelTest(TestCase):
         self.assertIn(f'href="{reverse("lists")}"', html)
         self.assertIn(f'href="{reverse("account_logout")}"', html)
 
+    def test_stock_logo_has_no_custom_brand(self):
+        """Default and monochrome logos keep the stock image path."""
+        self.assertIsNone(self.props(reverse("home"))["logo"]["brand"])
+        self.user.logo_style = "monochrome"
+        self.user.save(update_fields=["logo_style"])
+        logo = self.props(reverse("home"))["logo"]
+        self.assertIsNone(logo["brand"])
+        self.assertTrue(logo["mono"])
+
+    def test_text_wordmark_reaches_the_react_sidebar(self):
+        """The sidebar props carry the same wordmark the server include renders."""
+        self.user.logo_style = "text"
+        self.user.logo_text = "Media Shelf"
+        self.user.logo_text_font = "serif"
+        self.user.logo_text_size = 32
+        self.user.logo_text_fill = "custom_gradient"
+        self.user.save()
+        brand = self.props(reverse("home"))["logo"]["brand"]
+        self.assertEqual(brand["mode"], "text")
+        self.assertEqual(brand["text"], "Media Shelf")
+        self.assertEqual(brand["font"], "serif")
+        self.assertEqual(brand["size"], 32)
+        self.assertEqual(brand["fill"], "custom_gradient")
+        self.assertEqual(brand["href"], reverse("home"))
+
+    def test_custom_image_and_hidden_modes(self):
+        """An uploaded image and a hidden mark both survive hydration."""
+        self.user.logo_style = "custom"
+        self.user.custom_logo_data = "data:image/webp;base64,AAAA"
+        self.user.save()
+        brand = self.props(reverse("home"))["logo"]["brand"]
+        self.assertEqual(brand["mode"], "custom")
+        self.assertEqual(brand["image"], "data:image/webp;base64,AAAA")
+
+        self.user.logo_style = "hidden"
+        self.user.save()
+        brand = self.props(reverse("home"))["logo"]["brand"]
+        self.assertEqual(brand["mode"], "hidden")
+        self.assertEqual(brand["image"], "")
+
+    def test_custom_style_without_an_image_keeps_the_stock_logo(self):
+        """Matches the server include, which falls back to the stock image."""
+        self.user.logo_style = "custom"
+        self.user.custom_logo_data = ""
+        self.user.save()
+        self.assertIsNone(self.props(reverse("home"))["logo"]["brand"])
+
     def test_logout_get_requires_confirmation(self):
         response = self.client.get(reverse("account_logout"))
         self.assertEqual(response.status_code, 200)

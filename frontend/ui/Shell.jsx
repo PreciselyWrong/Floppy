@@ -1,3 +1,4 @@
+import { Brand } from './Brand';
 import { Modal } from './Modal';
 import React from 'react';
 import {
@@ -72,7 +73,11 @@ function ThemeButton({ light, onPress, label, palette }) {
   </Pressable>;
 }
 
-function Logo({ logo, label, palette }) {
+function Logo({ logo, label, palette, presentation }) {
+  if (logo?.brand) {
+    return <Brand brand={logo.brand} palette={palette} platformProps={logo.platformProps}
+      presentation={presentation} align="start" />;
+  }
   if (logo?.src) {
     return <Image accessible accessibilityLabel={logo.alt || label}
       resizeMode={logo.mono ? 'cover' : 'contain'}
@@ -103,6 +108,7 @@ export function TopBar({
   search,
   logo,
   logoText,
+  brandPresentation,
   signIn,
   light = false,
   onToggleTheme,
@@ -122,10 +128,12 @@ export function TopBar({
       {showMenuButton ? <MenuButton open={menuOpen} onPress={onToggleMenu}
         label={labels.menu} palette={palette} /> : null}
       {!app ? <View style={styles.brand}>
-        <Logo logo={logo} label={logoText || labels.logo} palette={palette} />
+        <Logo logo={logo} label={logoText || labels.logo} palette={palette}
+          presentation={brandPresentation} />
       </View> : null}
       {app && logoText ? <View style={styles.brand}>
-        <Logo logo={logo} label={logoText || labels.logo} palette={palette} />
+        <Logo logo={logo} label={logoText || labels.logo} palette={palette}
+          presentation={brandPresentation} />
       </View> : null}
       {app && showSearch ? <View style={styles.searchWrap}>{search}</View> : null}
       {!app ? <SignIn signIn={signIn} palette={palette} /> : null}

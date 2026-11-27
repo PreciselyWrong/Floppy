@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { mountRoot } from '../settings/root';
 import { Icon } from './Icon';
+import { brandPresentation } from './mountBrandStyle';
 import { Sidebar } from './Sidebar';
 import { rootStyle } from './rootStyle.web';
 
@@ -41,6 +42,7 @@ function readPalette() {
     surfaceHover: color('--color-surface-hover', '#3f3f46'),
     hoverDim: color('--color-hover-dim', 'rgba(255, 255, 255, 0.05)'),
     border: color('--color-border', '#343a40'),
+    accent,
     link: color('--color-link', '#818cf8'),
     danger: color('--color-danger', '#ef4444'),
     sidebar: color('--color-sidebar', '#212529'),
@@ -240,6 +242,9 @@ function SidebarView({ host, props }) {
     });
     return {
       ...props,
+      logo: props.logo.brand
+        ? { ...props.logo, platformProps: { href: props.logo.brand.href } }
+        : props.logo,
       primary: props.primary.map(decorate),
       secondary: props.secondary.map(decorate),
       bottom: {
@@ -249,6 +254,8 @@ function SidebarView({ host, props }) {
       },
     };
   }, [props, rawLists, pathname]);
+
+  const brandStyle = useMemo(() => brandPresentation(props.logo.brand, palette), [props, palette]);
 
   const renderIcon = useCallback(spec => <Icon spec={spec} />, []);
 
@@ -278,6 +285,7 @@ function SidebarView({ host, props }) {
     <MobileState host={host} />
     <HtmxBridge host={host} />
     <Sidebar model={model} pins={pinModel} palette={palette} labels={props.labels}
+      brandPresentation={brandStyle}
       renderIcon={renderIcon} rowActions={finePointer ? 'hover' : 'always'} enableSortable={enableSortable}
       onNavigate={onNavigate} onToggleGroup={writeOpen} onToggleLists={open => writeOpen('lists', open)}
       onUnpinList={unpinList} onDeleteView={onDeleteView} onFinishReorder={onFinishReorder}
