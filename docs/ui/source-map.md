@@ -56,6 +56,7 @@ Status: `Partial / coexisting`
 - `src/templates/app/components/sidebar_navigation_items.html`
 - `src/templates/app/components/sidebar_pin_menu.html`
 - `src/templates/base.html`
+- `src/templates/users/components/brand_logo.html` (fork custom branding logo shared by `base.html`, `base_public.html` and the allauth entrance layout)
 - `frontend/ui/GlobalSearch.jsx`, `frontend/ui/mountGlobalSearch.jsx`, `frontend/ui/global-search.css` (header search form inside `base.html`; suggestions stay a server fragment)
 - `frontend/ui/Sidebar.jsx`, `frontend/ui/mountSidebar.jsx`, `frontend/ui/sidebar.css`, `frontend/ui/dropdownMetrics.js`, `src/app/sidebar_model.py` (signed-in sidebar inside `base.html` and Expo; Explore overlays the media-type rows at its content height, capped to the sidebar viewport, scrolls its options when needed and closes when the last option is pinned; native adapter supplies 44-point rows, a 25-point top inset on iOS side-rail layouts, margins accounting for each safe-area inset, and hides Appearance; the onboarding banner stays a server slot)
 - `expo/app/surfaces/ShellSlot.jsx`, `expo/app/surfaces/NativeShell.ios.jsx`, `expo/app/surfaces/NativeShell.jsx`, `expo/app/surfaces/NativeRoot.ios.jsx`, `expo/app/surfaces/NativeRoot.jsx`, `expo/app/safeAreaSpacing.mjs`, `expo/app/surfaces/menuGeometry.mjs`, `expo/app/routes/_layout.jsx`, `expo/app/routes/index.jsx`, `expo/App.js` (Expo navigation model, native toolbar and drawer/canvas transition; on a phone (no rail) the shared `TopBar` (menu button, then search) sits in flow above the page and a left-edge drag goes back, while a rail device keeps the floating search and toolbar buttons; iOS animates drawer geometry in both fold directions unless Reduce Motion is enabled; an iOS screen-scoped safe-area provider supplies live horizontal insets while the navigator supplies vertical insets; the foreground shell reserves those insets and shared spacing subtracts them from the usual Search and sidebar margins; `useVerticalBarEdgeIOS` supplies the rail trait and reserved regions remain for fold layout; Android and web retain the shared modal path)
@@ -196,6 +197,7 @@ Portable Button presentation also supports opt-in palette sizing for native prov
 Status: `Legacy`
 
 - `src/static/js/copy-item.js`
+- `src/static/js/pwa-install.js` (fork PWA install prompt panel in `base.html`)
 - `src/static/js/serviceworker.js`
 
 ## ERRORS-DOCS
@@ -259,6 +261,7 @@ Status: `Partial / coexisting`
 
 - `frontend/ui/ModalHost.web.jsx`, `frontend/ui/mountModalHost.jsx` (shared popup host, mounted once from `base.html`; the card hover buttons and the Add-to-lists buttons open it through `floppy-open-modal`; the Track body is still the server form, see the register; unmounting a host disposes the React islands inside it, so the Track dialog is not stranded when Escape closes the popup mid-load)
 - `frontend/ui/ListsFormView.jsx`
+- `src/static/js/modalPortal.js` (fork adapter: moves full-screen Alpine overlays to `body` while open and restores their origin and state on close)
 - `frontend/ui/modal-forms.css`
 
 ## RATING
@@ -278,6 +281,7 @@ Status: `Partial / coexisting`
 - `src/templates/app/components/detail_score_chip.html`
 - `src/templates/app/components/detail_score_chip_slot.html`
 - `src/templates/app/components/detail_score_chips.html`
+- `src/templates/app/components/detail_aggregate_rating.html` (fork aggregate rating chip inside `detail_score_chips.html`)
 - `src/templates/app/components/rt_extras.html`
 - `src/templates/app/components/media_card_rate_button.html`
 - `src/templates/app/components/media_card_rating.html`
@@ -478,6 +482,7 @@ Status: `Partial / coexisting`
 - `src/templates/app/components/home_deferred_groups.html`
 - `src/users/home_screen.py` (Upcoming library shelves hydrate next events for visible cards; the shared Home presentation feeds the web and Expo adapters).
 - `src/templates/app/components/home_grid.html`
+- `src/templates/app/components/home_activity_journal.html`, `src/templates/app/components/home_history_grid.html`, `src/templates/app/components/home_pin_button.html` (fork Home activity journal and history rows, and the detail-page pin-to-Home button)
 - `src/templates/app/components/home_groups.html`
 - `src/templates/app/home.html`
 - Web parity pass against v26.10.29: `frontend/pages/HomeView.jsx` forwards `renderCard` and `renderProgress`; `frontend/ui/HomeShelves.jsx` keeps the accepted common shelf width; `frontend/ui/Rail.jsx` retains optional per-item sizing for other consumers.
@@ -601,6 +606,8 @@ Status: `Partial / coexisting` — Expo uses the shared detail composition; the 
 - `src/templates/app/components/detail_synopsis.html`
 - `src/templates/app/components/detail_title_block.html`
 - `src/templates/app/components/detail_watch_providers.html`
+- `src/templates/app/components/detail_availability.html` (fork availability section, data from `src/app/detail_availability.py`)
+- `src/templates/app/public_reviews.html`, `src/templates/app/components/public_reviews_content.html`, `src/templates/app/components/public_reviews_loader.html`, `src/templates/app/components/public_reviews_preview.html`, `src/templates/app/components/public_review_card.html` (fork public reviews page and the deferred detail preview, served by `src/app/public_review_views.py`)
 - `src/templates/app/components/series_graph_tooltip.html`
 - `src/templates/app/components/trakt_series_graph_fragment.html`
 - `src/templates/app/components/video_details_extra.html`
@@ -852,6 +859,7 @@ Status: `Legacy`
 - `src/templates/app/components/fill_history.html`
 - `src/templates/app/components/history_card.html`
 - `src/templates/app/components/history_day.html`
+- `src/templates/app/components/history_timeline_binge.html`, `src/templates/app/components/history_timeline_single.html` (fork History timeline rows: consecutive episodes grouped as one binge entry, otherwise one row)
 - `src/templates/app/components/session_history_day.html`
 - `src/templates/app/components/session_history_modal.html`
 - `src/templates/app/components/session_history_row.html` (also the audiobook "stopped at" and book "at page" fragments)
@@ -1009,6 +1017,7 @@ Expo consumes `frontend/ui/PreferencesForm.jsx`, `frontend/ui/SelectField.jsx`, 
 - `expo/app/surfaces/SettingsSaveBar.jsx` adapts shared `FormSaveBar` to the Settings viewport; consumed by `SettingsScreen`, `PreferencesSlot`, `AppearanceSettingsSlot`. Home Screen uses an inline save action. Props-only shared presentation; native readiness Primitives.
 
 - `src/templates/users/preferences.html`
+- `src/templates/users/components/settings_toggle.html` (fork toggle row used by `preferences.html`)
 
 ## SET-APPEARANCE
 
