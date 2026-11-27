@@ -29,6 +29,7 @@ from app.models import Item, MediaTypes, Sources, Video
 from app.providers import (
     bgg,
     comicvine,
+    credentials,
     gcd,
     googlebooks,
     gpodder,
@@ -41,6 +42,8 @@ from app.providers import (
     musicbrainz,
     openlibrary,
     pocketcasts,
+    podcast_links,
+    podcastindex,
     tmdb,
     tvdb,
 )
@@ -54,6 +57,10 @@ TRANSIENT_HTTP_STATUS_CODES = frozenset(
         requests.codes.gateway_timeout,
     },
 )
+# Comic Vine signals its quota with 420 ("Enhance Your Calm") rather than 429,
+# so it must use the same retry-and-cooldown path or one rate-limited lookup
+# aborts a whole import.
+RATE_LIMIT_STATUS_CODES = frozenset({420, requests.codes.too_many_requests})
 TRANSIENT_HTTP_MAX_RETRIES = 2
 RATE_LIMIT_MAX_RETRIES = 3
 # Retry-After is attacker-ish input from our perspective: providers occasionally
@@ -146,6 +153,7 @@ def _audiobookshelf_book(media_id):
     image = item.image if item and item.image else settings.IMG_NONE
     runtime_minutes = item.runtime_minutes if item else None
     authors = item.authors if item else []
+    narrators = item.narrators if item else []
     isbn = item.isbn if item else []
     genres = item.genres if item else []
     publishers = item.publishers if item else ""
@@ -168,6 +176,7 @@ def _audiobookshelf_book(media_id):
         "related": {},
         "details": {
             "author": authors,
+            "narrator": narrators,
             "isbn": isbn,
             "publisher": publishers,
             "publish_date": publish_date,
@@ -485,6 +494,10 @@ session.mount(
     "https://api.tvmaze.com",
     _build_host_limiter_adapter(per_second=2),
 )
+session.mount(
+    "https://www.rottentomatoes.com",
+    _build_host_limiter_adapter(per_second=1),
+)
 
 
 @request_timing.timed_provider_call
@@ -650,14 +663,20 @@ def raise_not_found_error(provider, media_id, media_type="item", *, confirmed_ab
     raise error
 
 
+# Versioned with the selection policy: the pre-superuser key may still hold an
+# ordinary user's proxy in a warm cache after upgrade, so it is never read.
+TMDB_PROXY_CACHE_KEY = "tmdb_proxy_url:superuser"
+
+
 def _get_tmdb_proxy_url():
     """Return the configured TMDB outbound proxy URL, if any.
 
-    The setting is stored per-user (Settings > Advanced UI), but applied
-    instance-wide: the first user with one configured wins. Cached briefly
-    since api_request is on the hot path for search and metadata backfill.
+    The setting is stored on a user (Settings > Advanced UI), but applied
+    instance-wide, so only superusers' values count: the lowest-pk superuser
+    with one configured wins. Cached briefly since api_request is on the hot
+    path for search and metadata backfill.
     """
-    cached = cache.get("tmdb_proxy_url")
+    cached = cache.get(TMDB_PROXY_CACHE_KEY)
     if cached is not None:
         return cached or None
 
@@ -665,12 +684,14 @@ def _get_tmdb_proxy_url():
     from users.models import User
 
     encrypted = (
-        User.objects.exclude(tmdb_proxy_url="")
+        User.objects.filter(is_superuser=True)
+        .exclude(tmdb_proxy_url="")
+        .order_by("pk")
         .values_list("tmdb_proxy_url", flat=True)
         .first()
     )
     proxy_url = decrypt(encrypted) if encrypted else ""
-    cache.set("tmdb_proxy_url", proxy_url, 60)
+    cache.set(TMDB_PROXY_CACHE_KEY, proxy_url, 60)
     return proxy_url or None
 
 
@@ -777,10 +798,11 @@ def api_request(
         params: Query params for GET, JSON body for POST
         data: Raw data for POST/PUT/PATCH (e.g. form-encoded body)
         headers: Request headers
-        response_format: "json" (default) or "xml" for XML parsing
+        response_format: "json" (default), "xml" for XML parsing or "text" for
+            raw HTML
 
     Returns:
-        Parsed JSON dict or ElementTree for XML
+        Parsed JSON dict, ElementTree for XML or str for text
     """
     if cache.get(_rate_limit_cooldown_key(provider, headers)):
         logger.warning("%s request skipped: provider is in rate-limit cooldown", provider)
@@ -831,6 +853,8 @@ def api_request(
 
         if response_format == "xml":
             return ElementTree.fromstring(response.text)
+        if response_format == "text":
+            return response.text
         return response.json()
 
     except requests.exceptions.HTTPError as error:
@@ -842,7 +866,7 @@ def api_request(
         max_retries = (
             RATE_LIMIT_MAX_RETRIES_INTERACTIVE if interactive else RATE_LIMIT_MAX_RETRIES
         )
-        if status_code == requests.codes.too_many_requests:
+        if status_code in RATE_LIMIT_STATUS_CODES:
             max_wait = (
                 RATE_LIMIT_MAX_WAIT_SECONDS_INTERACTIVE
                 if interactive
@@ -989,7 +1013,8 @@ def _podcast_show_metadata(show):
                 "author": show.author,
                 "description": show.description,
                 "language": show.language,
-                "rss_feed_url": show.rss_feed_url,
+                # No rss_feed_url: shows are a shared catalog and an imported
+                # feed URL can carry the importing user's private token.
                 "website_url": show.website_url,
                 "show_website_url": show.website_url,
             },
@@ -1391,39 +1416,33 @@ def _normalize_source_value(source):
     return str(source) if source is not None else None
 
 
-def _resolve_search_source(media_type, source=None):
-    """Return the effective search provider for a media type."""
-    resolved = _normalize_source_value(source)
-    if resolved:
-        if (
-            resolved == Sources.TVDB.value
-            and not tvdb.enabled()
-        ) or (
-            resolved == Sources.GOOGLEBOOKS.value
-            and not googlebooks.enabled()
-        ):
-            resolved = None
-        else:
-            return resolved
+def _source_can_search(provider, user=None):
+    """Return whether a provider has the credentials a search needs."""
+    if credentials.get_spec(provider) is None:
+        return True
+    return credentials.is_configured(provider, user)
 
-    default_source = config.get_default_source_name(media_type)
-    default_value = _normalize_source_value(default_source)
-    if default_value not in {Sources.TVDB.value, Sources.GOOGLEBOOKS.value} or (
-        default_value == Sources.TVDB.value
-        and tvdb.enabled()
-    ) or (
-        default_value == Sources.GOOGLEBOOKS.value
-        and googlebooks.enabled()
-    ):
+
+def _resolve_search_source(media_type, source=None, user=None):
+    """Return the effective search provider for a media type.
+
+    A provider without usable credentials is skipped whether it was requested
+    or is the media type's default, so a search falls back to one that can
+    answer instead of failing (#1856).
+    """
+    resolved = _normalize_source_value(source)
+    if resolved and _source_can_search(resolved, user):
+        return resolved
+
+    default_value = _normalize_source_value(
+        config.get_default_source_name(media_type)
+    )
+    if _source_can_search(default_value, user):
         return default_value
 
     for candidate in config.get_sources(media_type) or []:
         candidate_value = _normalize_source_value(candidate)
-        if candidate_value == Sources.TVDB.value and not tvdb.enabled():
-            continue
-        if candidate_value == Sources.GOOGLEBOOKS.value and not googlebooks.enabled():
-            continue
-        if candidate_value:
+        if candidate_value and _source_can_search(candidate_value, user):
             return candidate_value
 
     return default_value
@@ -1705,7 +1724,7 @@ def search_by_id(media_type, query, source=None, user=None):
     from app import helpers
 
     query = query.strip()
-    source = _resolve_search_source(media_type, source)
+    source = _resolve_search_source(media_type, source, user)
     metadata = None
 
     try:
@@ -1734,6 +1753,53 @@ def search_by_id(media_type, query, source=None, user=None):
     return helpers.format_search_response(1, 1, 1, [result])
 
 
+# Modules rather than functions, so each search is looked up when it runs.
+_PODCAST_SEARCHERS = {
+    Sources.POCKETCASTS.value: pocketcasts,
+    Sources.GPODDER.value: gpodder,
+    Sources.PODCASTINDEX.value: podcastindex,
+}
+
+
+def _search_podcasts(query, page, source):
+    """Search podcasts, resolving pasted links and falling back across sources.
+
+    A pasted Apple Podcasts link or RSS feed address names one show, so it is
+    answered directly whichever source tab is selected. A name that the chosen
+    source cannot find is retried on the other sources, and the response says
+    which one answered so the page can explain why the tab differs.
+    """
+    if page == 1:
+        linked = podcast_links.resolve(query)
+        if linked is not None:
+            return linked
+
+    search_module = _PODCAST_SEARCHERS.get(source)
+    response = search_module.search(query, page) if search_module else None
+    if response is not None and (response["results"] or page != 1):
+        return response
+    if not query.strip():
+        return response
+
+    for fallback_source, fallback_module in _PODCAST_SEARCHERS.items():
+        if fallback_source == source:
+            continue
+        if fallback_source == Sources.PODCASTINDEX.value and not podcastindex.enabled():
+            continue
+        try:
+            fallback = fallback_module.search(query, page)
+        except ProviderAPIError as exc:
+            logger.debug(
+                "Podcast fallback search failed: %s",
+                exception_summary(exc),
+            )
+            continue
+        if fallback["results"]:
+            fallback["fallback_source"] = fallback_source
+            return fallback
+    return response
+
+
 def search(
     media_type,
     query,
@@ -1755,7 +1821,7 @@ def search(
             user=user,
         )
 
-    source = _resolve_search_source(media_type, source)
+    source = _resolve_search_source(media_type, source, user)
 
     if media_type in _SERIES_BARCODE_TYPES:
         isbn = _normalize_isbn_candidate(query)
@@ -1830,13 +1896,7 @@ def search(
         ),
         MediaTypes.BOARDGAME.value: lambda: bgg.search(query, page),
         MediaTypes.MUSIC.value: lambda: musicbrainz.search_combined(query, page),
-        MediaTypes.PODCAST.value: lambda: (
-            pocketcasts.search(query, page)
-            if source == Sources.POCKETCASTS.value
-            else gpodder.search(query, page)
-            if source == Sources.GPODDER.value
-            else None
-        ),
+        MediaTypes.PODCAST.value: lambda: _search_podcasts(query, page, source),
         # Videos arrive from clients, so there is no provider to search.
         MediaTypes.VIDEO.value: lambda: None,
     }

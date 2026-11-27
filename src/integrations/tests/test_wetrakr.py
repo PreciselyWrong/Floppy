@@ -208,6 +208,28 @@ class ErrorReadingTests(TestCase):
                 self.assertNotIsInstance(caught.exception, wetrakr_api.WeTrakrAuthError)
 
 
+class BundledKeyTests(TestCase):
+    """The app-owned WeTrakr key ships by default and can still be replaced."""
+
+    def test_the_bundled_key_is_the_default_and_is_what_a_user_resolves(self):
+        from django.conf import settings
+
+        from app.providers import credentials
+
+        bundled = settings.SHARED_DEFAULT_CREDENTIALS["WETRAKR_CLIENT_ID"]
+        self.assertTrue(bundled)
+        self.assertEqual(settings.WETRAKR_CLIENT_ID, bundled)
+        user = get_user_model().objects.create_user(username="bundled", password="x")
+        self.assertEqual(wetrakr_api.client_id_for(user), bundled)
+        field = credentials.get_spec("wetrakr").fields[0]
+        self.assertEqual(credentials.default_value(field), bundled)
+
+    def test_an_instance_key_replaces_the_bundled_one(self):
+        user = get_user_model().objects.create_user(username="own", password="x")
+        with self.settings(WETRAKR_CLIENT_ID="instance-key"):
+            self.assertEqual(wetrakr_api.client_id_for(user), "instance-key")
+
+
 class DeviceFlowTests(TestCase):
     def _poll(self, *responses):
         with patch(
@@ -1048,7 +1070,7 @@ class ConnectViewTests(TestCase):
         self._approve()
         return WeTrakrAccount.objects.get(user=self.user)
 
-    def test_connecting_without_an_app_key_explains_where_to_add_one(self):
+    def test_connecting_without_an_app_key_says_the_instance_has_none(self):
         with patch(
             "integrations.wetrakr_views.wetrakr_api.client_id_for", return_value=None
         ):
@@ -1065,7 +1087,7 @@ class ConnectViewTests(TestCase):
         self.assertEqual(decrypt(account.device_code), "dev-1")
         self.assertEqual(account.user_code, "ABCD-1234")
         self.assertTrue(account.is_pending)
-        self.assertContains(self.client.get(reverse("mal_export")), "ABCD-1234")
+        self.assertContains(self.client.get(reverse("provider_detail", args=["wetrakr"]), {"tab": "connection"}), "ABCD-1234")
 
     def test_polling_while_unapproved_stays_pending(self):
         self._start()
@@ -1233,29 +1255,27 @@ class ConnectViewTests(TestCase):
         self.assertFalse(WeTrakrAccount.objects.exists())
         self.assertContains(response, "could not confirm the logout")
 
-    def test_both_service_cards_are_on_the_sync_page_and_not_on_integrations(self):
-        sync_page = self.client.get(reverse("mal_export"))
-        integrations = self.client.get(reverse("integrations"))
+    def test_directory_links_to_both_outbound_providers(self):
+        directory = self.client.get(reverse("providers"))
+        for slug in ("tmdb", "wetrakr"):
+            self.assertContains(directory, reverse("provider_detail", args=[slug]))
 
-        self.assertContains(sync_page, "Send to Services")
-        self.assertContains(sync_page, "send-tmdb")
-        self.assertContains(sync_page, "send-wetrakr")
-        self.assertNotContains(integrations, "send-tmdb")
-        self.assertNotContains(integrations, "Connect WeTrakr")
-
-    def test_each_service_is_one_row_with_its_own_modal(self):
-        page = self.client.get(reverse("mal_export"))
-
-        slugs = [service["slug"] for service in page.context["outbound_services"]]
-        self.assertEqual(slugs, ["tmdb", "wetrakr"])
-        for slug in slugs:
-            self.assertContains(page, f"activeModal = 'send-{slug}'", count=1)
-            self.assertContains(page, f"activeModal === 'send-{slug}'", count=1)
+    def test_each_service_has_its_own_provider_settings(self):
+        for slug in ("tmdb", "wetrakr"):
+            with self.subTest(slug=slug):
+                page = self.client.get(
+                    reverse("provider_detail", args=[slug]), {"tab": "connection"},
+                )
+                slugs = [service["slug"] for service in page.context["outbound_services"]]
+                self.assertEqual(slugs, [slug])
+                self.assertNotContains(page, 'id="mal-mapping-tab"')
+                other_slug = "wetrakr" if slug == "tmdb" else "tmdb"
+                self.assertNotContains(page, reverse(f"{other_slug}_connect"))
 
     def test_the_row_badge_follows_the_connection(self):
         states = lambda: {  # noqa: E731
             service["slug"]: service["state"]
-            for service in self.client.get(reverse("mal_export")).context[
+            for service in self.client.get(reverse("provider_detail", args=["wetrakr"]), {"tab": "connection"}).context[
                 "outbound_services"
             ]
         }
@@ -1267,23 +1287,26 @@ class ConnectViewTests(TestCase):
         WeTrakrAccount.objects.filter(user=self.user).update(connection_broken=True)
         self.assertEqual(states()["wetrakr"], "attention")
 
-    def test_the_modal_opens_by_itself_while_waiting_for_approval(self):
-        self.assertNotContains(
-            self.client.get(reverse("mal_export")),
-            "x-init=\"activeModal = 'send-wetrakr'\"",
+    def test_the_connection_tab_shows_pending_approval_inline(self):
+        page = self.client.get(
+            reverse("provider_detail", args=["wetrakr"]), {"tab": "connection"},
         )
+        self.assertNotContains(page, "ABCD-1234")
 
         self._start()
 
-        page = self.client.get(reverse("mal_export"))
-        self.assertContains(page, "x-init=\"activeModal = 'send-wetrakr'\"")
+        page = self.client.get(
+            reverse("provider_detail", args=["wetrakr"]), {"tab": "connection"},
+        )
         self.assertContains(page, "ABCD-1234")
+        self.assertContains(page, "Enter this code on the service to approve Floppy.")
+        self.assertNotContains(page, "activeModal === 'send-wetrakr'")
 
     def test_a_connected_card_lists_the_switches(self):
         self._connect()
         self.client.post(reverse("wetrakr_settings"), {"plays": "on"})
 
-        page = self.client.get(reverse("mal_export"))
+        page = self.client.get(reverse("provider_detail", args=["wetrakr"]), {"tab": "sync"})
 
         self.assertContains(page, "Send existing library")
         self.assertContains(page, 'name="plays"')

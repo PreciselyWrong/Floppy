@@ -1,9 +1,12 @@
 import io
 import json
+import tarfile
 import zipfile
+from datetime import UTC, datetime
 from io import BytesIO
 from unittest.mock import patch
 
+from bs4 import BeautifulSoup
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.utils import timezone
@@ -36,11 +39,27 @@ def as_file(records):
 class YouTubeTakeoutParsingTests(TestCase):
     """Pure parsing rules."""
 
+    @patch("integrations.imports.youtube_takeout.zipfile.ZipFile")
+    def test_large_zip_member_is_rejected_before_decompression(self, zip_file):
+        """A compressed export cannot allocate an unbounded history payload."""
+        archive = zip_file.return_value.__enter__.return_value
+        archive.namelist.return_value = ["watch-history.json"]
+        archive.getinfo.return_value.file_size = youtube_takeout.MAX_HISTORY_FILE_BYTES + 1
+        with self.assertRaisesRegex(MediaImportError, "too large"):
+            youtube_takeout._history_from_zip(BytesIO())
+        archive.read.assert_not_called()
+
     def test_youtube_task_is_tracked_in_import_activity(self):
         from app.signals import _is_tracked_task
         from integrations import tasks
 
         self.assertTrue(_is_tracked_task(tasks.import_youtube_takeout.name))
+
+    def test_youtube_task_has_a_long_but_bounded_runtime(self):
+        from integrations import tasks
+
+        self.assertEqual(tasks.import_youtube_takeout.soft_time_limit, 4 * 60 * 60)
+        self.assertEqual(tasks.import_youtube_takeout.time_limit, 4 * 60 * 60 + 300)
 
     def test_video_id_from_the_url_shapes_takeout_uses(self):
         """Watch, shorts and youtu.be URLs give the id. Posts and junk give none."""
@@ -95,6 +114,45 @@ class YouTubeTakeoutParsingTests(TestCase):
         self.assertEqual(entry["title"], "Rick Roll")
         self.assertEqual(entry["channel"], "A Channel")
 
+    def test_html_parses_one_outer_cell_at_a_time(self):
+        """Large Takeout HTML should not be materialized as one BeautifulSoup tree."""
+        cards = []
+        for video_id, title in (
+            ("vidAAAAAAAA", "First video"),
+            ("vidBBBBBBBB", "Second video"),
+        ):
+            cards.append(
+                f"""<div class="outer-cell"><div class="header-cell">YouTube</div>
+                <div class="content-cell mdl-typography--body-1">Watched
+                <a href="https://www.youtube.com/watch?v={video_id}">{title}</a><br>
+                Jan 9, 2023, 11:45:14 AM CDT<br></div></div>"""
+            )
+        html = "<html><body>" + "".join(cards) + "</body></html>"
+
+        original_init = BeautifulSoup.__init__
+        parsed_fragments = []
+
+        def track_parse(instance, markup="", *args, **kwargs):
+            parsed_fragments.append(markup)
+            original_init(instance, markup, *args, **kwargs)
+
+        with (
+            patch.object(BeautifulSoup, "__init__", track_parse),
+            patch.object(youtube_takeout, "HTML_STREAM_CHUNK_SIZE", 17, create=True),
+        ):
+            records = youtube_takeout._records_from_html(html)
+
+        self.assertEqual(
+            [record["title"] for record in records], ["First video", "Second video"]
+        )
+        self.assertEqual(len(parsed_fragments), 2)
+        self.assertTrue(
+            all(
+                "outer-cell" in fragment and len(fragment) < len(html)
+                for fragment in parsed_fragments
+            )
+        )
+
 
 class YouTubeTakeoutImportTests(TestCase):
     """Importing writes videos and one play per video and day."""
@@ -139,6 +197,7 @@ class YouTubeTakeoutImportTests(TestCase):
         self.assertEqual(VideoPlay.objects.count(), 3)
         video = Video.objects.get(item__media_id="vidAAAAAAAA")
         self.assertEqual(video.status, Status.COMPLETED.value)
+        self.assertEqual(video.entry_source, "youtube")
         self.assertEqual(video.channel, "A Channel")
         self.assertEqual(video.watch_url, "https://www.youtube.com/watch?v=vidAAAAAAAA")
         self.assertEqual(video.end_date.isoformat()[:10], "2026-03-02")
@@ -224,6 +283,108 @@ class YouTubeTakeoutImportTests(TestCase):
         counts, _ = youtube_takeout.importer(buffer, self.user, "new")
         self.assertEqual(counts["created"], 1)
 
+    def test_accepts_takeout_tgz(self):
+        """watch-history.json inside a gzip-compressed tar is imported."""
+        payload = json.dumps([watch("vidAAAAAAAA", "2026-03-01T10:00:00Z")]).encode()
+        buffer = BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+            info = tarfile.TarInfo("Takeout/YouTube/history/watch-history.json")
+            info.size = len(payload)
+            archive.addfile(info, BytesIO(payload))
+        buffer.seek(0)
+        counts, _ = youtube_takeout.importer(buffer, self.user, "new")
+        self.assertEqual(counts["created"], 1)
+        self.assertEqual(VideoPlay.objects.count(), 1)
+
+    def test_tgz_prefers_json_to_html_even_when_html_appears_first(self):
+        buffer = BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+            for name, payload in (
+                ("Takeout/YouTube/history/watch-history.html", b"<html></html>"),
+                ("watch-history.json", b"[]"),
+            ):
+                info = tarfile.TarInfo(name)
+                info.size = len(payload)
+                archive.addfile(info, BytesIO(payload))
+        buffer.seek(0)
+
+        self.assertEqual(youtube_takeout.load_records(buffer), [])
+
+    def test_rejects_oversized_tgz_before_parsing(self):
+        """A small compressed archive cannot expand past the scan budget."""
+        buffer = BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+            payload = b"x" * 4096
+            info = tarfile.TarInfo("unrelated.bin")
+            info.size = len(payload)
+            archive.addfile(info, BytesIO(payload))
+        buffer.seek(0)
+
+        with patch.object(
+            youtube_takeout, "MAX_TGZ_UNCOMPRESSED_BYTES", 1024, create=True
+        ):
+            with self.assertRaisesMessage(MediaImportError, "too large"):
+                youtube_takeout.load_records(buffer)
+
+    def test_rejects_tgz_over_compressed_archive_limit(self):
+        """The uploaded compressed container is capped before decompression."""
+        buffer = BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+            payload = json.dumps(
+                [watch("vidAAAAAAAA", "2026-03-01T10:00:00Z")]
+            ).encode()
+            info = tarfile.TarInfo("watch-history.json")
+            info.size = len(payload)
+            archive.addfile(info, BytesIO(payload))
+        buffer.seek(0)
+
+        with patch.object(youtube_takeout, "MAX_TGZ_ARCHIVE_BYTES", 8, create=True):
+            with self.assertRaisesMessage(MediaImportError, "archive is too large"):
+                youtube_takeout.load_records(buffer)
+
+    def test_rejects_tgz_with_too_many_members(self):
+        """Tar metadata scanning stops at the configured member bound."""
+        buffer = BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+            for name in ("first.txt", "second.txt"):
+                payload = b"x"
+                info = tarfile.TarInfo(name)
+                info.size = len(payload)
+                archive.addfile(info, BytesIO(payload))
+        buffer.seek(0)
+
+        with patch.object(youtube_takeout, "MAX_TGZ_MEMBERS", 1, create=True):
+            with self.assertRaisesMessage(MediaImportError, "too many files"):
+                youtube_takeout.load_records(buffer)
+
+    def test_html_skips_google_ads_by_caption_details_only(self):
+        def card(vid, details):
+            return f"""<div class="outer-cell"><div class="mdl-grid">
+            <div class="header-cell">YouTube<br></div>
+            <div class="content-cell mdl-typography--body-1">Watched&nbsp;
+            <a href="https://www.youtube.com/watch?v={vid}">T {vid}</a><br>
+            Oct 27, 2026, 7:12:45 PM CDT<br></div>
+            <div class="content-cell mdl-typography--caption">
+            <b>Products:</b><br>&emsp;YouTube<br>{details}
+            <b>Why is this here?</b><br>&emsp;Settings were on.</div>
+            </div></div>"""
+
+        html = (
+            "<html><body>"
+            + card("adAAAAAAAAA", "<b>Details:</b><br>&emsp;From&nbsp;Google  Ads<br>")
+            + card("okAAAAAAAAA", "")
+            + card("othAAAAAAAA", "<b>Details:</b><br>&emsp;Something else<br>")
+            + "</body></html>"
+        ).encode()
+        counts, _ = youtube_takeout.importer(BytesIO(html), self.user, "new")
+        self.assertEqual(counts["created"], 2)
+        self.assertFalse(Video.objects.filter(item__media_id="adAAAAAAAAA").exists())
+
+    def test_json_other_details_are_not_ads(self):
+        good = watch("dQw4w9WgXcQ", "2026-03-01T18:00:00.000Z")
+        other = {**good, "details": [{"name": "Something else"}]}
+        self.assertIsNotNone(youtube_takeout.entry_from_record(other))
+
     def test_imports_html_directly_and_from_zip(self):
         html = b"""<html><body><div class="outer-cell"><div>
         <div class="header-cell">YouTube<br></div>
@@ -245,6 +406,20 @@ class YouTubeTakeoutImportTests(TestCase):
         buffer.seek(0)
         youtube_takeout.importer(buffer, self.user, "new")
         self.assertEqual(VideoPlay.objects.count(), 1)
+
+    def test_html_timestamps_in_non_us_zones_and_24_hour_clocks(self):
+        """Takeout writes the viewer's own zone, so #2105 must read more than US ones."""
+        expected = datetime(2023, 1, 9, 10, 45, 14, tzinfo=UTC)
+        for text in (
+            "Jan 9, 2023, 11:45:14\u202fAM CET",
+            "Jan 9, 2023, 11:45:14\u00a0AM GMT+1",
+            "Jan 9, 2023, 11:45:14 AM UTC+01:00",
+            "Jan 9, 2023, 11:45:14 CET",
+            "Jan 9, 2023, 9:45:14 PM AEDT",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(youtube_takeout.parse_time(text), expected)
+        self.assertIsNone(youtube_takeout.parse_time("Jan 9, 2023, 11:45:14 AM XYZ"))
 
     def test_html_rejects_an_unrecognized_watch_timestamp(self):
         html = b"""<html><div class="outer-cell"><div class="header-cell">YouTube</div>
@@ -307,6 +482,12 @@ class YouTubeTakeoutImportTests(TestCase):
             youtube_takeout.importer(buffer, self.user, "new")
         with self.assertRaises(MediaImportError):
             youtube_takeout.importer(BytesIO(b"PK\x03\x04junk"), self.user, "new")
+
+    def test_rejects_oversized_direct_history_upload(self):
+        """Direct JSON/HTML uploads obey the same selected-history size cap."""
+        with patch.object(youtube_takeout, "MAX_HISTORY_FILE_BYTES", 8):
+            with self.assertRaisesMessage(MediaImportError, "too large"):
+                youtube_takeout.load_records(BytesIO(b"[123456789]"))
 
     def test_empty_history_imports_nothing(self):
         """An empty list is a valid file with nothing to add."""

@@ -8,6 +8,38 @@ New to Floppy? The [guided installer](install.md) is the shorter path on Linux,
 macOS and Windows. This page is for configuring an installation by hand or
 looking something up.
 
+## Synchronization after database restore
+
+Before reopening a restored instance to applications, invalidate previously
+issued reliable-sync contexts. If the backup is from an older Floppy version,
+apply migrations first with the restored database configuration:
+
+```bash
+docker compose run --rm app python manage.py migrate --noinput
+docker compose run --rm app python manage.py invalidate_sync_contexts --all-users
+```
+
+For a source installation, run
+`uv run --no-sync python src/manage.py invalidate_sync_contexts --all-users`
+with the normal database configuration and `SECRET`. To reset only one user,
+replace `--all-users` with `--user-id ID`. Exactly one selector is required.
+
+The command rotates per-user synchronization generations under the same lock
+used by event writers. It preserves media, sequence numbers, recording
+enablement, credentials, provider approvals, and outbound deliveries. Clients
+using `contract=2` receive `409 sync_reset_required` and must bootstrap again.
+It is also safe to use for an intentional protocol reset.
+
+Generations are persisted in the database: restoring an older backup restores
+its old generations too. Floppy does **not** automatically detect database
+rollback. Running invalidation before allowing client access is therefore a
+required restore step. Ordinary application restarts need no invalidation.
+
+On upgrade, new reliable clients must bootstrap; earlier recording gaps cannot
+be reconstructed. Legacy feed requests and native provider integrations retain
+their supported behavior. Preserve `SECRET` across ordinary restarts so signed
+snapshot contexts remain valid.
+
 ## Docker Compose (recommended)
 
 One stack, app plus Redis. Save it as `docker-compose.yml` and run `docker compose up -d`, or paste it straight into a Portainer stack.
@@ -38,6 +70,20 @@ services:
     networks:
       - floppy-net
 
+  floppy-discovery:
+    image: ghcr.io/dannyvfilms/floppy:latest
+    restart: unless-stopped
+    profiles: [discovery]
+    network_mode: host
+    depends_on:
+      floppy:
+        condition: service_healthy
+    entrypoint: ["python", "-m", "app.discovery_advertiser"]
+    environment:
+      FLOPPY_ADVERTISE_HOST: ${FLOPPY_ADVERTISE_HOST:-}
+      FLOPPY_ADVERTISE_PORT: ${FLOPPY_ADVERTISE_PORT:-8000}
+      FLOPPY_ADVERTISE_NAME: ${FLOPPY_ADVERTISE_NAME:-Floppy}
+
   redis:
     image: redis:8-alpine
     container_name: floppy-redis
@@ -63,12 +109,109 @@ networks:
     driver: bridge
 ```
 
+### Optional local server discovery
+
+On a Linux Docker host such as Unraid, the optional discovery sidecar advertises
+Floppy over DNS-SD/mDNS. Enable it with `docker compose --profile discovery up
+-d`. The sidecar uses host networking for multicast; Floppy and Redis stay on the
+normal Compose bridge. The phone and server must be on the same local network.
+
+The default advertised port is `8000`. If the published host port differs, set
+`FLOPPY_ADVERTISE_PORT` to that host-side port in the Compose `.env` file. If the
+host has several network interfaces and automatic route selection chooses the
+wrong one, set `FLOPPY_ADVERTISE_HOST` to the LAN IPv4 address that the phone can
+reach. `FLOPPY_ADVERTISE_NAME` can distinguish multiple Floppy instances. Keep
+the discovery profile disabled on hosts that cannot expose mDNS multicast.
+
+The service appears among ordinary HTTP services, but carries a Floppy TXT
+marker; the app checks marked addresses through `/accounts/auth-config/` before
+offering them. Discovery does not make a private server reachable from outside
+the local network. Use a tunnel, VPN or another externally reachable address for
+remote access.
+
 Open `http://localhost:8000`, create your account, then set `REGISTRATION=False` and redeploy so strangers can't sign up.
 
 The examples above set `DEMO_ACCOUNT_ENABLED=False` for clarity; it is also the default. Set `DEMO_ACCOUNT_ENABLED=True` only if you actually want a shared demo account — it provisions a publicly known `demo` / `demodemo` login after migrations.
 
-That's the whole install. `SECRET` is the only variable you truly must set; `TMDB_API` is what makes movie and TV metadata work, and every other API key is optional until you want that media type. Everything else — Postgres, reverse proxies, the full environment variable list, Docker Run, Portainer specifics — follows below.
+That's the whole install. `SECRET` is the only variable you truly must set (see
+[the signing key](#secret-the-signing-key) for what it does and a one-line
+generator); `TMDB_API` is what makes movie and TV metadata work, and every other
+API key is optional until you want that media type. Everything else — Postgres,
+reverse proxies, the full environment variable list, Docker Run, Portainer
+specifics — follows below.
 
+
+## Backups and restore rehearsal
+
+This is the canonical backup guide; other pages link here.
+
+`BACKUP_DIR` is Floppy's own backup folder, `/floppy/backups` inside the
+container by default. Nothing else writes there. It is not an extra service you
+must start: two background jobs write into it, and the CSV job only runs after a
+user creates a schedule.
+
+| Artifact | Where | What it is | When it is written |
+| --- | --- | --- | --- |
+| Raw SQLite snapshot | `BACKUP_DIR/database/*.sqlite3`, mode 0600 | Verified, atomically published copy of the live database. A same-host recovery point only. SQLite only. | Daily from Celery beat at 02:37 in `TZ` (`DB_SNAPSHOT_HOUR`, `DB_SNAPSHOT_MINUTE`), plus a startup snapshot before pending migrations. Seven completed files are kept by default (`DB_SNAPSHOT_RETENTION_COUNT`). |
+| Verification copy | `BACKUP_DIR/verification/*.sqlite3`, mode 0600 | Temporary private copy the integrity check reads instead of the live database. Same contents as a snapshot, but not a restore source; Floppy prunes it itself. | When startup takes a recovery snapshot before pending migrations, and during explicit `sqlite_startup` maintenance. Up to seven files are kept. |
+| CSV export | `BACKUP_DIR/<username>/floppy_*.csv` | Portable media, ratings and lists. Not accounts, credentials or settings. | Only when a user schedules exports in **Settings → Export**. Manual exports download in the browser and do not write here. |
+| PostgreSQL | operator-managed | Floppy does not back up PostgreSQL. Use `pg_dump` or your platform's backup. | Never. |
+
+Both schedules need Celery beat, a live worker, a reachable Redis, writable
+storage and enough free space. Beat being due is not proof that a snapshot was
+written: check the file dates and the status files described below.
+
+**Freshness is not liveness.** A running web process, or a dispatched beat
+task, does not mean a backup was published. Floppy records the last
+successful run, last failure and their ages for the raw snapshot and for
+scheduled CSV exports (hidden `.status-*.json` files in `BACKUP_DIR`), and
+Settings → Export reports them with whether `BACKUP_DIR` is writable and how
+much space is free. That check says a write could succeed now; it does not
+certify that any backup is current. A disabled snapshot schedule and a
+PostgreSQL deployment are reported as such rather than as healthy. CSVs are
+written to a hidden staging file and renamed only when complete, so an
+interrupted export never leaves a partial `floppy_*.csv`; stale staging files
+are removed on the next export.
+
+**Off-host and encrypted copies.** Copy `BACKUP_DIR` off the machine on your
+own schedule (restic, borg, rclone to storage you control) with encryption
+you hold the key for. Skip `BACKUP_DIR/verification/`: those are temporary
+copies used for integrity checks and Floppy prunes them. Floppy adds no cloud
+service or automatic restore.
+
+**One directory instead of two.** The shipped examples mount `/floppy/db` and
+`/floppy/backups` separately. That separation is convenient — backups can live
+on a different disk — but it is not required. To keep the database, generated
+key, logs and backups under one host directory, set `BACKUP_DIR` inside the
+mounted data directory:
+
+```yaml
+services:
+  floppy:
+    environment:
+      - BACKUP_DIR=/floppy/db/backups
+    volumes:
+      - ./floppy:/floppy/db
+```
+
+Floppy detects a backup directory nested under a mounted parent, so Settings →
+Export still reports it as reachable. With this layout the host's `./floppy`
+contains `db.sqlite3`, `secret_key`, `logs/`, and `backups/`; copying that one
+folder (with Floppy stopped) captures everything. Do not copy the live SQLite
+file while the container is running — stop Floppy first, or copy a published
+snapshot instead. The default `docker-compose.yml` in this repository and the
+Windows installer use separate folders or volumes, so this is an opt-in layout.
+
+**Rehearse a restore** on a scratch instance, never over production:
+
+1. Restore the database: copy a snapshot to a new `FLOPPY_DB_PATH` (SQLite),
+   or `pg_restore` into a new database (PostgreSQL).
+2. Restore the stable signing key (`SECRET`, `SECRET_FILE` or the generated
+   `secret_key` in `FLOPPY_DATA_DIR`) and your environment configuration.
+   Without the original key, sessions and encrypted integration credentials
+   do not carry over.
+3. Start Floppy, run `python src/manage.py floppy_preflight`, sign in, and
+   confirm a known title, rating and list are present.
 
 ## SQLite data paths
 
@@ -83,6 +226,11 @@ Floppy uses these rules when `DB_HOST` is not set:
 An empty value does not override a path. A relative path starts from the
 process working directory. Use absolute paths so that each process uses the
 same location.
+
+SQLite startup admission has a 120-second deadline by default, which covers
+slow CPUs and storage. Set `FLOPPY_SQLITE_ADMISSION_TIMEOUT` to a positive
+whole number of seconds to adjust it. If admission times out, the entrypoint retries
+once; a second timeout parks startup before migrations and services start.
 
 If `SECRET` and `SECRET_FILE` are not set, the container stores its generated
 `secret_key` in `FLOPPY_DATA_DIR`. Floppy stores backups in `BACKUP_DIR`;
@@ -112,6 +260,30 @@ files set `stop_grace_period: 150s` (`--stop-timeout 150` for `docker run`). A
 stop that is cut short is logged as an unclean shutdown that names the stop
 request. If you wrote your own compose file, add the setting to the `floppy`
 service.
+
+### Read-only container filesystem
+
+To run the image itself as an unprivileged user, add these settings to the
+Floppy service (keep the existing Redis and environment configuration):
+
+```yaml
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
+    volumes:
+      - ./db:/floppy/db
+      - ./backups:/floppy/backups
+```
+
+Create the host directories first and make them writable by UID and GID 1000.
+Any custom database, log, or backup paths also need writable persistent mounts.
+The tmpfs holds transient runtime configuration, sockets, and temporary files;
+size it for uploads and other temporary work. Startup uses the Docker user as
+supplied and cannot repair mount ownership; `PUID` and `PGID` only apply to the
+normal root-started mode. Use an unprivileged HTTP port. The image's collected
+static files are reused; configurations requiring a different collection need a
+writable `/floppy/staticfiles` mount.
 
 `BACKUP_DIR` defaults to `/floppy/backups` inside the container. The
 Settings → Export page shows this path, but it is a container path, not a
@@ -384,9 +556,11 @@ networks:
     driver: bridge
 ```
 
-Remove any `network_mode:` line, then redeploy the stack. Alternatively, set
-`REDIS_URL` to an address the Floppy container can reach, such as the host's
-IP and Redis's published port.
+Remove any `network_mode: bridge` declaration from Floppy or its datastore
+services, then redeploy the stack. The optional `floppy-discovery` sidecar uses
+`network_mode: host` for mDNS multicast and remains separate from the app's
+bridge network. Alternatively, set `REDIS_URL` to an address the Floppy
+container can reach, such as the host's IP and Redis's published port.
 
 **Check:** `docker exec floppy python manage.py floppy_preflight` names the
 problem and reports `redis: ok` once Floppy can reach Redis.
@@ -394,6 +568,42 @@ problem and reports `redis: ok` once Floppy can reach Redis.
 ## Environment variables
 
 The only universally required variable is `SECRET`. For Docker installs you should also set `REDIS_URL`.
+
+### `SECRET`: the signing key
+
+`SECRET` is Floppy's Django signing key. It is not a login password or a metadata
+API key. Floppy uses it to sign CSRF and password-reset tokens, to derive the key
+that encrypts saved integration credentials, to derive the stable Plex client
+identifier, and to derive HMAC digests for cache and dedupe keys.
+
+Keep it secret, keep it stable, and store the original value with every database
+backup. Changing it invalidates outstanding password-reset links and CSRF tokens
+and makes previously saved integration credentials unreadable, so those
+integrations must be reconnected. It does not encrypt the database itself, but
+restoring a database without its original key loses access to stored
+credentials.
+
+Generate one on Linux or macOS:
+
+```bash
+python3 -c "import secrets; print('SECRET=' + secrets.token_urlsafe(50))"
+# or, without Python:
+echo "SECRET=$(openssl rand -base64 48)"
+```
+
+On Windows PowerShell:
+
+```powershell
+$bytes = New-Object byte[] 48
+[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+"SECRET=" + [Convert]::ToBase64String($bytes)
+```
+
+Put the printed value in `.env` beside your Compose file, or in the stack's
+environment as `SECRET=<value>`. In Docker, Floppy generates and persists a key
+at `FLOPPY_DATA_DIR/secret_key` when `SECRET` is unset, but set it explicitly in
+production, use the same value for every process and restart, and back that file
+up if you rely on the generated one.
 
 **Optional but recommended:**
 
@@ -406,6 +616,7 @@ The only universally required variable is `SECRET`. For Docker installs you shou
 - `HARDCOVER_API` - Hardcover book metadata/imports. **Required to use Hardcover** ([generate a token](https://hardcover.app/account/api)); Hardcover meters its free tier per account (5000 requests/day), so Floppy ships no shared default and book search falls back to Open Library without one. Individual users can also set a personal token in their own settings.
 - `GOOGLE_BOOKS_API_KEY` - optional Google Books book metadata ([Google Books API](https://developers.google.com/books/docs/v1/using)); supports `GOOGLE_BOOKS_API_KEY_FILE` for Docker secrets
 - `OPENCRITIC_API_KEY` - optional OpenCritic critic scores for games, from a [RapidAPI key](https://rapidapi.com/opencritic-opencritic-default/api/opencritic-api). The free plan (25 searches and 200 requests a day) is enough: a score is fetched when a game page is opened, and quota left over in the hour before the daily reset fills in tracked games. Supports `OPENCRITIC_API_KEY_FILE`; can also be set in Settings > Metadata
+- `PODCASTINDEX_API_KEY` and `PODCASTINDEX_API_SECRET` - optional [Podcast Index](https://api.podcastindex.org/signup) podcast search (free, both are needed). Supports `_FILE` variants; can also be set in Settings > Metadata
 - `COMICVINE_API` - comic metadata
 - `MANGABAKA_NSFW` - optional, set to `true` to include erotica and pornographic series in [MangaBaka](https://mangabaka.org/) manga search results. MangaBaka needs no API key and is available as a manga source next to MyAnimeList and MangaUpdates; light novels are left out
 - `GCD_USERNAME` / `GCD_PASSWORD` - optional [Grand Comics Database](https://www.comics.org/) comic metadata, as a second comic source next to Comic Vine. Use a free GCD account: GCD limits anonymous API access to 30 requests an hour, so Floppy ships no shared default and the source stays hidden until a login is set. Support `GCD_USERNAME_FILE` / `GCD_PASSWORD_FILE` for Docker secrets; can also be set in Settings > Metadata, then chosen as the default comic source there
@@ -415,6 +626,8 @@ The only universally required variable is `SECRET`. For Docker installs you shou
 - `WETRAKR_CLIENT_ID` - optional [WeTrakr](https://api.wetrakr.com/) application key, for sending plays, statuses and ratings out to WeTrakr. Floppy ships no shared key: bring your own here, or each member can paste theirs in Settings > Metadata. Supports `WETRAKR_CLIENT_ID_FILE`; see [WeTrakr](integrations/wetrakr.md)
 - `LASTFM_API_KEY` - Last.fm integration and scrobble polling
 - `MUSICBRAINZ_URL` - custom MusicBrainz-compatible API root, including `/ws/2` (defaults to `https://musicbrainz.org/ws/2`)
+- `ROTTEN_TOMATOES` - defaults to `True`. Adds a Rotten Tomatoes link chip to movie, show, anime and season detail pages, and a Tomatometer pill to episode pages. Rotten Tomatoes has no public API, so pages resolve titles through rottentomatoes.com search results lazily (loaded after the page renders, then cached for a week). Set to `False` to disable all of it
+- `RT_TITLE_MATCH_THRESHOLD` - defaults to `0.75`. Minimum title similarity (0 to 1) a Rotten Tomatoes search result must reach to be used. Raise it for fewer, stricter matches
 - `TRAKT_API` / `TRAKT_API_SECRET` - Trakt private-profile OAuth imports
 - `URLS` - your public URL if using a reverse proxy, for example `https://floppy.mydomain.com`
 - `ADMIN_ENABLED` - set to `True` to enable the Django admin interface at `/admin/` (see the [Admin Guide](https://github.com/dannyvfilms/Floppy/wiki/6.-Admin-and-Operations#admin-guide))
@@ -428,6 +641,7 @@ The only universally required variable is `SECRET`. For Docker installs you shou
 - `DEBUG` - leave unset or `False` in production; enabling it slows every request (debug toolbar, no template caching) and is only meant for troubleshooting
 - Anime routing across scrobblers and importers - see the [grouped anime guide](grouped_anime.md)
 - `REGISTRATION` - set to `True` to allow new signups (needed for your first account), then set to `False` afterward
+- `FLOPPY_APP_FULL_ACCESS` - defaults to `True`. People who sign in to the Floppy app with a social or OIDC account approve the app on a browser page and then manage their account and providers, and list or revoke tokens in the app. Account-token reads or regeneration, calendar/RSS subscription URLs, token-bearing webhook/addon guides, app-token or catalog-grant issuance, OAuth device approval, password/authenticator/recovery management and admin account credential mutations require a session (username and password sign-in), including when full access is enabled. Profile username changes, account deletion, token listing/revocation and ordinary provider configuration remain available. Set it to `False` to give the app scoped access only. Tokens already issued lose full access at once
 - `DEMO_ACCOUNT_ENABLED` - defaults to `False`. Set it to `True` to provision the built-in `demo` / `demodemo` account after migrations (shared-demo installs only). The setting gates provisioning; an account that already exists stays until you deactivate or delete it — `python manage.py floppy_preflight` warns when a known-password demo login is active
 - `ALLOWED_HOSTS` / `PUID` / `PGID` - `ALLOWED_HOSTS` is a comma-separated list of hostnames/IPs Django will accept requests for; `PUID` / `PGID` set the file-ownership user/group inside the container (match your host user, e.g. Unraid's `99`/`100`, if you hit permission errors)
 
@@ -749,6 +963,10 @@ check runs even when startup is what fails.
 
 Both commands work with `podman` in place of `docker`.
 
+When you report a problem, add `--json` to either command and paste the output
+into the bug report's Logs & diagnostics field after checking it for private
+information.
+
 The `docker exec` form above uses the container's Compose service name
 (`container_name: floppy`). If you run outside Compose, or under an
 orchestrator that renames containers on every recreation (for example
@@ -826,9 +1044,10 @@ directly.
 
 ### If the SQLite startup check times out
 
-Admission stops after 30 seconds instead of running a multi-hour scan. Check
-the command's diagnosis and storage/lock state. A timeout alone is not a
-corruption finding and does not force a scan on the next ordinary restart.
+Each admission attempt stops after the configured deadline (120 seconds by
+default); after one retry, two consecutive timeouts park startup. Check the
+command's diagnosis and storage/lock state. A timeout alone is not a corruption
+finding and does not force a scan on the next ordinary restart.
 Full verification runs independently after startup or through explicit,
 bounded maintenance. Its phase/results live in `<database>.verification.json`;
 the container logs report deadline failures. The old recovery scanner's
@@ -915,23 +1134,164 @@ connected. Set `URLS=https://your_domain.com`, make sure the Trakt app lists
 
 ## Reverse proxy setup
 
-If you are behind a reverse proxy (Nginx, Traefik, Caddy, and so on) and see a `403 Forbidden`, add your URL to the environment:
+Floppy expects a reverse proxy to terminate TLS and forward HTTP to the
+published port (`8000` by default). There is no built-in certificate
+management, so a public deployment needs one. The container already runs its
+own Nginx in front of Gunicorn and serves static files; proxy the whole site to
+port 8000 rather than trying to serve Floppy's static files separately.
+
+Set the public origin and tell Floppy that TLS ends at the proxy:
 
 ```yaml
 environment:
   - URLS=https://floppy.mydomain.com
+  - USE_X_FORWARDED_PROTO=True
+  - SESSION_COOKIE_SECURE=True
+  - CSRF_COOKIE_SECURE=True
 ```
 
-Multiple origins can be comma-separated, for example `https://floppy.mydomain.com,https://floppy-alt.mydomain.com`.
+`URLS` adds the origin to `CSRF_TRUSTED_ORIGINS` and its hostname to
+`ALLOWED_HOSTS`; comma-separate additional origins, for example
+`https://floppy.mydomain.com,https://floppy-alt.mydomain.com`. `USE_X_FORWARDED_PROTO`
+is safe only when the proxy overwrites any client-supplied
+`X-Forwarded-Proto`; keep direct access to the application port closed.
+Without it, Django sees plain HTTP behind an HTTPS proxy and can build `http://`
+callback and redirect URLs.
 
-If callback URLs for AniList and other imports come out wrong, add:
+Leave `USE_X_FORWARDED_HOST` and `USE_X_FORWARDED_PORT` off when the proxy
+passes the original `Host` header through (the examples below do). Enable them
+only if the proxy rewrites `Host` or terminates on a different public port, and
+only when it always overwrites the forwarded headers. `USE_X_FORWARDED=True`
+turns on all three and is an alternative for a trusted proxy, not a safer
+default. See [HTTPS and deployment settings](security-hardening.md#https-and-deployment-settings).
+
+### Nginx
+
+```nginx
+server {
+    listen 80;
+    server_name floppy.mydomain.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name floppy.mydomain.com;
+
+    ssl_certificate     /etc/letsencrypt/live/floppy.mydomain.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/floppy.mydomain.com/privkey.pem;
+
+    # Match the container's own 512 MB limit, so imports and artwork uploads
+    # are not rejected at the outer layer.
+    client_max_body_size 512M;
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host  $host;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+}
+```
+
+On Nginx older than 1.25.1, replace `listen 443 ssl;` and `http2 on;` with
+`listen 443 ssl http2;`. If Nginx runs in the same Compose network, proxy to the
+service name instead: `proxy_pass http://floppy:8000;`.
+
+### Caddy
+
+```caddyfile
+floppy.mydomain.com {
+    reverse_proxy 127.0.0.1:8000
+}
+```
+
+Caddy obtains and renews the certificate and sets the forwarded headers itself.
+In the same Compose network, use `reverse_proxy floppy:8000`.
+
+### Traefik
+
+Add these labels under the Floppy service:
 
 ```yaml
-environment:
-  - USE_X_FORWARDED=True
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.floppy.rule=Host(`floppy.mydomain.com`)
+      - traefik.http.routers.floppy.entrypoints=websecure
+      - traefik.http.routers.floppy.tls.certresolver=letsencrypt
+      - traefik.http.services.floppy.loadbalancer.server.port=8000
 ```
 
-> **Note:** With a Cloudflare Tunnel or any HTTPS-terminating proxy, also set `USE_X_FORWARDED_PROTO=True` — otherwise Django cannot detect the correct scheme and CSRF checks will fail.
+Traefik sets `X-Forwarded-*` and keeps the original `Host` when its headers
+middleware is left at the defaults. Put both containers on a network Traefik
+can reach.
+
+### Other proxies
+
+Whatever the proxy, forward the original `Host`, set `X-Forwarded-For` and
+`X-Forwarded-Proto`, allow request bodies up to at least 512 MB, and use a read
+timeout long enough for large imports. Set `URLS` to the external origin. Do
+not publish the Floppy port directly to the internet at the same time; clients
+could bypass the proxy and its TLS.
+
+> **Cloudflare Tunnel note:** the tunnel terminates HTTPS and forwards
+> `X-Forwarded-Proto: https`, so keep `USE_X_FORWARDED_PROTO=True`. If a
+> deployment uses another HTTPS-terminating proxy that strips that header,
+> restore it or Django cannot detect the correct scheme.
+
+### Authelia and other single sign-on
+
+Floppy keeps its own user accounts and data, so there are two separate
+integrations with an identity provider such as Authelia:
+
+- **OIDC sign-in (recommended).** Authelia authenticates the person and Floppy
+  creates or links a normal Floppy account. Each user keeps their own library,
+  ratings, permissions and API tokens. Register Floppy as an OIDC client in
+  Authelia, add this redirect URI:
+
+  ```text
+  https://floppy.mydomain.com/accounts/oidc/authelia/login/callback/
+  ```
+
+  and give the container:
+
+  ```yaml
+  environment:
+    - SOCIAL_PROVIDERS=allauth.socialaccount.providers.openid_connect
+    - 'SOCIALACCOUNT_PROVIDERS={"openid_connect":{"OAUTH_PKCE_ENABLED":true,"APPS":[{"provider_id":"authelia","name":"Authelia","client_id":"floppy","secret":"<client secret>","settings":{"server_url":"https://authelia.mydomain.com/.well-known/openid-configuration"}}]}}'
+  ```
+
+  Restart Floppy and the sign-in page shows **Authelia**. Keep `URLS` and
+  `USE_X_FORWARDED_PROTO` set as above, and leave `REGISTRATION=True` until
+  everyone has signed in once, then turn registration off. The same allauth
+  configuration works for Authentik, Keycloak, Pocket ID and other OpenID
+  Connect providers; change `provider_id`, `name`, and the discovery URL. The
+  wiki's
+  [Admin and Operations](https://github.com/dannyvfilms/Floppy/wiki/6.-Admin-and-Operations#social-authentication)
+  page lists additional provider options.
+
+- **Forward authentication (optional outer gate).** Authelia can sit in front
+  of Floppy and block unauthenticated traffic. This is not Floppy sign-in: the
+  visitor still signs in to Floppy locally or through OIDC, and Floppy still
+  decides what they can see. Forward auth is useful as an extra perimeter for a
+  private instance. Do not pass forward-auth identity headers to Floppy
+  expecting it to create accounts or skip login. Exempt request paths that are
+  not browser sessions; otherwise API clients, media-server webhooks, health
+  checks and the OIDC callback are blocked:
+
+  ```text
+  /api/  /webhook/  /health/  /static/  /accounts/oidc/  /serviceworker.js
+  ```
+
+  Also exempt any public list, RSS or share paths you rely on. If everyone who
+  reaches Floppy is already trusted, turning registration off after creating
+  the accounts is often enough without forward auth.
 
 ## Troubleshooting: I updated and my login is gone
 

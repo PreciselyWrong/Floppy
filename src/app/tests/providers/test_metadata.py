@@ -1696,9 +1696,50 @@ class Metadata(TestCase):
         self.assertEqual(response["details"]["country"], None)
         self.assertEqual(response["details"]["languages"], None)
 
+    def test_get_steam_store_links(self):
+        """Build Steam ecosystem links only from an IGDB Steam AppID."""
+        response = {
+            "external_games": [
+                {"uid": "292030", "external_game_source": igdb.ExternalGameSource.STEAM},
+                {"uid": "other", "external_game_source": igdb.ExternalGameSource.ITCH_IO},
+            ],
+        }
+        self.assertEqual(
+            igdb.get_steam_store_links(response),
+            {
+                "Steam": "https://store.steampowered.com/app/292030/",
+                "SteamDB": "https://steamdb.info/app/292030/",
+                "ProtonDB": "https://www.protondb.com/app/292030",
+                "PCGamingWiki": (
+                    "https://www.pcgamingwiki.com/api/appid.php?appid=292030"
+                ),
+            },
+        )
+        self.assertEqual(igdb.get_steam_store_links({"external_games": []}), {})
+        self.assertEqual(igdb.get_steam_store_links({}), {})
+        self.assertEqual(
+            igdb.get_steam_store_links(
+                {
+                    "external_games": [
+                        {
+                            "uid": "1116480/invalid",
+                            "external_game_source": igdb.ExternalGameSource.STEAM,
+                        },
+                    ],
+                },
+            ),
+            {},
+        )
+
+    @patch("app.providers.igdb.get_steam_dlcs", return_value=[])
     @patch("app.providers.igdb.services.api_request")
     @patch("app.providers.igdb.get_access_token", return_value="test-access-token")
-    def test_games(self, _mock_get_access_token, mock_api_request):
+    def test_games(
+        self,
+        _mock_get_access_token,
+        mock_api_request,
+        _mock_get_steam_dlcs,
+    ):
         """Test the metadata method for games."""
         igdb.cache.clear()
         mock_api_request.return_value = [
@@ -1743,13 +1784,30 @@ class Metadata(TestCase):
                 "expanded_games": [],
                 "similar_games": [],
                 "dlcs": [],
-                "external_games": [],
+                "external_games": [
+                    {
+                        "uid": "292030",
+                        "external_game_source": igdb.ExternalGameSource.STEAM,
+                    },
+                ],
                 "websites": [],
             },
         ]
 
         response = igdb.game("1942")
         self.assertEqual(response["title"], "The Witcher 3: Wild Hunt")
+        self.assertEqual(
+            response["external_links"],
+            {
+                "Steam": "https://store.steampowered.com/app/292030/",
+                "SteamDB": "https://steamdb.info/app/292030/",
+                "ProtonDB": "https://www.protondb.com/app/292030",
+                "PCGamingWiki": (
+                    "https://www.pcgamingwiki.com/api/appid.php?appid=292030"
+                ),
+                "HowLongToBeat": "https://howlongtobeat.com/?q=The+Witcher+3%3A+Wild+Hunt",
+            },
+        )
         self.assertEqual(response["score"], 9.3)
         self.assertEqual(response["score_count"], 123456)
         self.assertEqual(response["igdb_user_rating"], 8.8)
@@ -1845,6 +1903,49 @@ class Metadata(TestCase):
         )
         self.assertEqual(response["games"][0]["role"], "Publisher")
         self.assertEqual(response["games"][1]["role"], "Developer, Publisher")
+
+    @patch("app.providers.igdb.requests.get")
+    def test_get_steam_dlcs(self, mock_get):
+        """Steam DLC ids are resolved to names, links and images, then cached."""
+        cache.delete("steam_dlcs_v1_100")
+
+        def fake_get(_url, params, timeout):
+            app_id = str(params["appids"])
+            data = {
+                "100": {"dlc": [101, 102]},
+                "101": {"name": "Map Pack", "header_image": "https://img/101.jpg"},
+                "102": {},
+            }[app_id]
+            response = MagicMock()
+            response.json.return_value = {app_id: {"success": True, "data": data}}
+            return response
+
+        mock_get.side_effect = fake_get
+
+        dlcs = igdb.get_steam_dlcs("100")
+
+        self.assertEqual(
+            dlcs,
+            [
+                {
+                    "title": "Map Pack",
+                    "image": "https://img/101.jpg",
+                    "url": "https://store.steampowered.com/app/101/",
+                },
+            ],
+        )
+        calls = mock_get.call_count
+        igdb.get_steam_dlcs("100")
+        self.assertEqual(mock_get.call_count, calls)
+
+    @patch("app.providers.igdb.requests.get")
+    def test_get_steam_dlcs_failure_is_not_cached(self, mock_get):
+        """A Steam outage returns nothing and is retried on the next call."""
+        cache.delete("steam_dlcs_v1_200")
+        mock_get.side_effect = requests.exceptions.ConnectionError()
+
+        self.assertEqual(igdb.get_steam_dlcs("200"), [])
+        self.assertIsNone(cache.get("steam_dlcs_v1_200"))
 
     def test_game_non_numeric_id_raises_value_error(self):
         """Non-numeric IGDB IDs should raise ValueError before any API call."""

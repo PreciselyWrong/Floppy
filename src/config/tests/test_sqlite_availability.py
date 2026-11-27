@@ -283,6 +283,26 @@ class SQLiteAvailabilityTests(SimpleTestCase):
         with self.assertRaisesRegex(admission.StartupBlockedError, "replaced"):
             self.gate()
 
+    def _rewrite_verified(self, **changes):
+        path = integrity._verified_path(self.database)
+        record = json.loads(path.read_text())
+        record.update(changes)
+        path.write_text(json.dumps(record))
+        return record
+
+    def test_changed_device_number_admits_the_same_file(self):
+        # A reboot reassigns st_dev on btrfs and device-mapper volumes.
+        integrity.record_verified_database(self.database, source="startup")
+        self._rewrite_verified(device=9999)
+        self.gate()
+
+    def test_different_filesystem_blocks_startup(self):
+        integrity.record_verified_database(self.database, source="startup")
+        record = json.loads(integrity._verified_path(self.database).read_text())
+        self._rewrite_verified(fsid=record["fsid"] + 1)
+        with self.assertRaisesRegex(admission.StartupBlockedError, "replaced"):
+            self.gate()
+
     def test_corrupt_database_never_admitted(self):
         Path(self.database).write_bytes(b"not a SQLite database")
         with self.assertRaises((sqlite3.DatabaseError, admission.StartupBlockedError)):
@@ -295,12 +315,30 @@ class SQLiteAvailabilityTests(SimpleTestCase):
             writer.execute("INSERT INTO parent VALUES (12)")
             self.assertFalse(self.gate())
 
+    def test_failed_status_names_runnable_fix_and_prepare_clears_it(self):
+        integrity.write_startup_status(
+            self.database,
+            status="failed",
+            phase="admission",
+            started_at="2026-01-01T00:00:00+00:00",
+            elapsed_seconds=1,
+        )
+        with self.assertRaises(admission.StartupBlockedError) as raised:
+            self.gate()
+        message = str(raised.exception)
+        self.assertIn("python manage.py sqlite_startup --prepare-migrations", message)
+        self.assertIn("sqlite-startup-recovery.md", message)
+        self.verify(prepare=True)
+        self.assertFalse(self.gate())
+
     def test_pending_requires_offline_preparation(self):
         self.pending()
         with self.assertRaisesRegex(
             admission.StartupBlockedError, "prepare-migrations"
-        ):
+        ) as raised:
             self.gate()
+        self.assertIn("python manage.py sqlite_startup", str(raised.exception))
+        self.assertIn("sqlite-startup-recovery.md", str(raised.exception))
         self.verify()
         self.assertFalse(admission._permit_path(self.database).exists())
         with self.assertRaises(admission.StartupBlockedError):

@@ -10,11 +10,11 @@ logger = logging.getLogger(__name__)
 
 
 @shared_task(name="Resolve live playback image")
-def resolve_playback_image(user_id: int):
+def resolve_playback_image(user_id: int, slot: str | None = None):
     """Resolve artwork for a cached live playback state in the background."""
     from app import live_playback
 
-    live_playback.resolve_state_image(user_id)
+    live_playback.resolve_state_image(user_id, slot)
 
 
 @shared_task(name="app.tasks.statistics_sync_task")
@@ -48,6 +48,26 @@ def refresh_statistics_talent_fragment_task(
     build_talent_fragment(
         user, range_name, start_date_str, end_date_str, compare_mode_param
     )
+
+
+# A full scan of the viewer's plays. Pages queue it once per history version
+# and never wait for it; the hard limit frees the slot if SQLite is wedged.
+@shared_task(
+    name="Build person talent context",
+    ignore_result=True,
+    soft_time_limit=600,
+    time_limit=660,
+)
+def build_person_talent_context_task(user_id: int):
+    """Store the all-time watched context that person pages read their totals from."""
+    from django.contrib.auth import get_user_model
+
+    from app import statistics_cache
+
+    user = get_user_model().objects.filter(pk=user_id).first()
+    if user is None:
+        return
+    statistics_cache.get_person_talent_context(user)
 
 
 @shared_task(name="app.tasks.mark_credits_statistics_refresh", ignore_result=True)

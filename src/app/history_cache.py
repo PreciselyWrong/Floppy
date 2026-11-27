@@ -111,6 +111,8 @@ from app.history_entry_builders import (  # noqa: F401
     _serialize_album,
     _serialize_item,
     _serialize_show,
+    build_book_page_entries,
+    build_listening_session_entry,
     flat_anime_episode_entries,
     flat_anime_episode_watches,
 )
@@ -120,6 +122,7 @@ from app.models import (
     Anime,
     BoardGame,
     Book,
+    BookListeningSession,
     Comic,
     CreditRoleType,
     Episode,
@@ -133,10 +136,12 @@ from app.models import (
     Movie,
     Music,
     Podcast,
+    PodcastPlay,
     Sources,
     Status,
     Track,
 )
+from app.play_duration import boardgame_recorded_minutes, elapsed_minutes, play_minutes
 
 logger = logging.getLogger(__name__)
 
@@ -506,6 +511,11 @@ def _build_reading_entries(
             item = getattr(reading_entry, "item", None)
             if not item:
                 continue
+            runtime_minutes = 0
+            if not is_anime and not (reading_media_type == MediaTypes.BOOK.value and item.format == "audiobook"):
+                runtime_minutes = play_minutes(
+                    reading_entry.start_date, reading_entry.end_date, reading_entry.reading_time
+                )
             if genre_filters:
                 item_genres = {str(g).lower() for g in _resolve_genres(item)}
                 if not item_genres & set(genre_filters):
@@ -544,8 +554,9 @@ def _build_reading_entries(
                 "episode_code": None,
                 "played_at_local": played_at_local,
                 **_entry_dates(reading_entry),
-                "runtime_minutes": 0,
-                "runtime_display": None,
+                "runtime_minutes": runtime_minutes,
+                "runtime_display": helpers.minutes_to_hhmm(runtime_minutes)
+                if runtime_minutes else None,
                 "instance_id": reading_entry.id,
                 "entry_key": f"{item.media_type}-{reading_entry.id}",
             }
@@ -563,6 +574,55 @@ def _build_reading_entries(
                 )
             else:
                 entries.append(entry)
+
+    if not media_type_filter or MediaTypes.BOOK.value in media_type_filter:
+        sessions = BookListeningSession.objects.filter(book__user=user)
+        if credited_reading_item_ids is not None:
+            sessions = sessions.filter(book__item_id__in=credited_reading_item_ids)
+        if (
+            target_media_id
+            and target_source
+            and MediaTypes.BOOK.value in media_type_filter
+        ):
+            sessions = sessions.filter(
+                book__item__media_id=target_media_id,
+                book__item__source=target_source,
+            )
+        if start_date:
+            sessions = sessions.filter(started_at__gte=start_date)
+        if end_date:
+            sessions = sessions.filter(started_at__lte=end_date)
+        for session in sessions.select_related("book__item").defer(
+            *history_deferred_item_fields("book__item"),
+        ):
+            if genre_filters and not {
+                str(g).lower() for g in _resolve_genres(session.book.item)
+            } & set(genre_filters):
+                continue
+            entries.append(build_listening_session_entry(session))
+
+        page_books = Book.objects.filter(user=user).select_related("item").defer(
+            *history_deferred_item_fields("item"),
+        )
+        if credited_reading_item_ids is not None:
+            page_books = page_books.filter(item_id__in=credited_reading_item_ids)
+        if (
+            target_media_id
+            and target_source
+            and MediaTypes.BOOK.value in media_type_filter
+        ):
+            page_books = page_books.filter(
+                item__media_id=target_media_id,
+                item__source=target_source,
+            )
+        if genre_filters:
+            page_books = [
+                book
+                for book in page_books
+                if {str(g).lower() for g in _resolve_genres(book.item)}
+                & set(genre_filters)
+            ]
+        entries.extend(build_book_page_entries(page_books, start_date, end_date))
 
     return entries
 
@@ -654,7 +714,7 @@ def _build_podcast_entries(user, podcast_history_records, podcasts_lookup):
     """Build history entries for podcasts from pre-fetched history records."""
     podcast_play_counts = {}
     for history_record in podcast_history_records:
-        podcast = podcasts_lookup.get(history_record.id)
+        podcast = podcasts_lookup.get(history_record.podcast_id)
         if not podcast or not podcast.item:
             continue
         key = (podcast.item.media_id, podcast.item.source)
@@ -662,7 +722,7 @@ def _build_podcast_entries(user, podcast_history_records, podcasts_lookup):
 
     entries = []
     for history_record in podcast_history_records:
-        podcast = podcasts_lookup.get(history_record.id)
+        podcast = podcasts_lookup.get(history_record.podcast_id)
         if not podcast:
             continue
         if not podcast.item:
@@ -723,13 +783,13 @@ def _build_podcast_entries(user, podcast_history_records, podcasts_lookup):
                 else None,
                 "play_count": play_count,
                 "instance_id": podcast.id,
-                "entry_key": str(history_record.history_id),
+                "entry_key": str(history_record.id),
             }
             _attach_entry_score(entry, podcast)
             entries.append(entry)
         except Exception:
             logger.exception(
-                "Error processing podcast history record %s", history_record.history_id
+                "Error processing podcast history record %s", history_record.id
             )
     return entries
 
@@ -758,7 +818,7 @@ def _build_game_entries(
                 played_at_local = _localize_datetime(activity_dt)
                 if not played_at_local:
                     continue
-                runtime_minutes = game.progress or 0
+                runtime_minutes = play_minutes(game.start_date, game.end_date, game.progress)
                 start_local = (
                     _localize_datetime(game.start_date).date()
                     if game.start_date
@@ -782,7 +842,7 @@ def _build_game_entries(
                     "poster": game.item.image or settings.IMG_NONE,
                     "title": game.item.title,
                     "display_title": game.item.title,
-                    "progress_display": _format_game_hours(runtime_minutes),
+                    "progress_display": _format_game_hours(int(runtime_minutes)),
                     "date_range_display": date_range_display,
                     "episode_label": None,
                     "episode_code": None,
@@ -815,6 +875,10 @@ def _build_game_entries(
                 if not played_at_local:
                     continue
                 plays = boardgame.progress or 0
+                runtime_minutes = play_minutes(
+                    boardgame.start_date, boardgame.end_date,
+                    boardgame_recorded_minutes(boardgame.item.runtime_minutes, plays),
+                )
                 start_local = (
                     _localize_datetime(boardgame.start_date).date()
                     if boardgame.start_date
@@ -845,8 +909,11 @@ def _build_game_entries(
                     "episode_code": None,
                     "played_at_local": played_at_local,
                     **_entry_dates(boardgame),
-                    "runtime_minutes": 0,
-                    "runtime_display": progress_display,
+                    "runtime_minutes": runtime_minutes,
+                    "runtime_display": (
+                        f"{progress_display} · {helpers.minutes_to_hhmm(runtime_minutes)}"
+                        if runtime_minutes else progress_display
+                    ),
                     "instance_id": boardgame.id,
                     "entry_key": str(boardgame.id),
                 }
@@ -865,7 +932,7 @@ def _build_game_entries(
                     str(g).lower() for g in _resolve_genres(game.item)
                 } & set(genre_filters):
                     continue
-                total_minutes = game.progress or 0
+                total_minutes = play_minutes(game.start_date, game.end_date, game.progress)
                 if total_minutes <= 0:
                     continue
                 start_dt = game.start_date or game.end_date or game.created_at
@@ -883,7 +950,7 @@ def _build_game_entries(
                     f"{formats.date_format(start_local, 'M j')} - "
                     f"{formats.date_format(end_local, 'M j')}"
                 )
-                total_progress_display = _format_game_hours(total_minutes)
+                total_progress_display = _format_game_hours(int(total_minutes))
                 genres = _resolve_genres(game.item)
                 for offset in range(day_count):
                     day = start_local + timedelta(days=offset)
@@ -892,6 +959,11 @@ def _build_game_entries(
                         datetime.combine(day, datetime.min.time()),
                         timezone.get_current_timezone(),
                     )
+                    if not game.progress:
+                        minutes_for_day = elapsed_minutes(
+                            game.start_date, game.end_date, range_start=day_dt,
+                            range_end=day_dt + timedelta(days=1),
+                        )
                     entry = {
                         "media_type": MediaTypes.GAME.value,
                         "item": _serialize_item(game.item),
@@ -925,7 +997,10 @@ def _build_game_entries(
                 } & set(genre_filters):
                     continue
                 total_plays = boardgame.progress or 0
-                if total_plays <= 0:
+                recorded_minutes = boardgame_recorded_minutes(
+                    boardgame.item.runtime_minutes, total_plays
+                )
+                if total_plays <= 0 and not elapsed_minutes(boardgame.start_date, boardgame.end_date):
                     continue
                 start_dt = (
                     boardgame.start_date or boardgame.end_date or boardgame.created_at
@@ -955,6 +1030,9 @@ def _build_game_entries(
                         datetime.combine(day, datetime.min.time()),
                         timezone.get_current_timezone(),
                     )
+                    minutes_for_day = (recorded_minutes / day_count if recorded_minutes else
+                        elapsed_minutes(boardgame.start_date, boardgame.end_date,
+                                        range_start=day_dt, range_end=day_dt + timedelta(days=1)))
                     entry = {
                         "media_type": MediaTypes.BOARDGAME.value,
                         "item": _serialize_item(boardgame.item),
@@ -967,10 +1045,11 @@ def _build_game_entries(
                         "episode_code": None,
                         "played_at_local": day_dt,
                         **_entry_dates(boardgame),
-                        "runtime_minutes": 0,
-                        "runtime_display": _format_boardgame_plays(plays_for_day)
-                        if plays_for_day
-                        else None,
+                        "runtime_minutes": minutes_for_day,
+                        "runtime_display": " · ".join(filter(None, (
+                            _format_boardgame_plays(plays_for_day) if plays_for_day else None,
+                            helpers.minutes_to_hhmm(minutes_for_day) if minutes_for_day else None,
+                        ))) or None,
                         "instance_id": boardgame.id,
                         "entry_key": f"{boardgame.id}-{day.strftime('%Y%m%d')}",
                     }
@@ -1213,23 +1292,23 @@ def build_history_days(
                 item__media_id=target_media_id, item__source=target_source
             )
     if start_date:
-        games = games.filter(
-            models.Q(end_date__gte=start_date)
-            | (models.Q(end_date__isnull=True) & models.Q(start_date__gte=start_date))
-        )
-        boardgames = boardgames.filter(
-            models.Q(end_date__gte=start_date)
-            | (models.Q(end_date__isnull=True) & models.Q(start_date__gte=start_date))
-        )
+        if game_logging_style == "repeats":
+            range_filter = models.Q(end_date__gte=start_date) | models.Q(start_date__gte=start_date)
+        else:
+            range_filter = models.Q(end_date__gte=start_date) | (
+                models.Q(end_date__isnull=True) & models.Q(start_date__gte=start_date)
+            )
+        games = games.filter(range_filter)
+        boardgames = boardgames.filter(range_filter)
     if end_date:
-        games = games.filter(
-            models.Q(end_date__lte=end_date)
-            | (models.Q(end_date__isnull=True) & models.Q(start_date__lte=end_date))
-        )
-        boardgames = boardgames.filter(
-            models.Q(end_date__lte=end_date)
-            | (models.Q(end_date__isnull=True) & models.Q(start_date__lte=end_date))
-        )
+        if game_logging_style == "repeats":
+            range_filter = models.Q(start_date__lte=end_date) | models.Q(end_date__lte=end_date)
+        else:
+            range_filter = models.Q(end_date__lte=end_date) | (
+                models.Q(end_date__isnull=True) & models.Q(start_date__lte=end_date)
+            )
+        games = games.filter(range_filter)
+        boardgames = boardgames.filter(range_filter)
 
     music_start = time.perf_counter()
     music_entries = Music.objects.none()
@@ -1258,11 +1337,8 @@ def build_history_days(
     podcast_history_records = []
     podcasts_lookup = {}
     if process_podcasts:
-        from django.apps import apps
-
-        HistoricalPodcast = apps.get_model("app", "HistoricalPodcast")
-        podcast_history_records = HistoricalPodcast.objects.filter(
-            models.Q(history_user=user) | models.Q(history_user__isnull=True),
+        podcast_history_records = PodcastPlay.objects.filter(
+            podcast__user=user,
             end_date__isnull=False,
         ).order_by("-end_date")
     if process_podcasts and start_date:
@@ -1273,10 +1349,10 @@ def build_history_days(
         podcast_history_records = podcast_history_records.filter(end_date__lte=end_date)
     if process_podcasts and podcast_show_filter:
         podcast_history_records = podcast_history_records.filter(
-            show_id=podcast_show_filter
+            podcast__show_id=podcast_show_filter
         )
     podcast_ids = (
-        list(set(podcast_history_records.values_list("id", flat=True)))
+        list(set(podcast_history_records.values_list("podcast_id", flat=True)))
         if process_podcasts
         else []
     )
@@ -1299,7 +1375,7 @@ def build_history_days(
             record
             for record in podcast_history_records
             if (
-                (pod := podcasts_lookup.get(record.id))
+                (pod := podcasts_lookup.get(record.podcast_id))
                 and pod.item
                 and str(pod.item.media_id) == target_media_id
                 and str(pod.item.source) == target_source
@@ -1587,6 +1663,11 @@ def build_history_days(
             process_boardgames,
             genre_filters,
         ):
+            if game_logging_style == "repeats" and (
+                (start_date and entry["played_at_local"].date() < start_date.date())
+                or (end_date and entry["played_at_local"].date() > end_date.date())
+            ):
+                continue
             entries.append(entry)
             if entry["media_type"] == MediaTypes.GAME.value:
                 entry_counts["games"] += 1

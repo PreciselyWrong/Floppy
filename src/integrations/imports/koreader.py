@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import requests
+from billiard.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.utils import timezone
 
@@ -24,11 +25,17 @@ from app.models import MediaTypes, Sources, Status
 from app.providers import services
 from app.services.synced_status import keep_held_status
 from integrations import connection_health, import_progress
-from integrations.imports.helpers import MediaImportError, decrypt_or_raise
+from integrations.imports.helpers import (
+    MediaImportError,
+    decrypt_or_raise,
+    stamp_entry_source,
+)
 from integrations.models import KoreaderAccount, KoreaderDocumentLink
 from integrations.safe_fetch import send_to_self_hosted
 
 logger = logging.getLogger(__name__)
+
+ENTRY_SOURCE = "koreader"
 
 HTTP_BAD_REQUEST = 400
 HTTP_NOT_FOUND = 404
@@ -283,7 +290,20 @@ class KoreaderImporter:
                 )
                 continue
 
-            result = self._upsert_book(entry, document_hash, percentage)
+            try:
+                result = self._upsert_book(entry, document_hash, percentage)
+            except SoftTimeLimitExceeded:
+                logger.warning(
+                    "KOReader import for %s hit the time limit at entry %s/%s",
+                    self.user.username,
+                    index,
+                    total,
+                )
+                self.warnings.append(
+                    "Import stopped partway through because it was taking too "
+                    "long. Run the import again to pick up the remaining books.",
+                )
+                break
             if result is None:
                 imported_counts["skipped"] += 1
                 continue
@@ -463,6 +483,7 @@ class KoreaderImporter:
             item=item,
             defaults=defaults,
         )
+        stamp_entry_source(media, ENTRY_SOURCE)
         return media, existing is None
 
     def _resolve_number_of_pages(self, item):
@@ -710,6 +731,8 @@ class KoreaderImporter:
                     exception_summary(error),
                 )
                 continue
+            except SoftTimeLimitExceeded:
+                raise
             except Exception as error:
                 logger.debug(
                     "KOReader metadata fetch failed provider=%s error=%s",

@@ -1,7 +1,7 @@
 import json
 import logging
+import math
 import time
-from datetime import UTC
 from urllib.parse import urlencode
 
 from django.apps import apps
@@ -44,7 +44,6 @@ from app.detail_availability import build_detail_availability
 from app.detail_builders import (
     _apply_cached_hltb_link,
     _build_aggregate_rating_context,
-    _build_detail_link_sections,
     _build_detail_person_rows,
     _build_episode_graph_from_season_cache,
     _build_game_lengths_context,
@@ -55,6 +54,8 @@ from app.detail_builders import (
     _build_series_graph_data,
     _build_stored_season_scores_graph,
     _build_trakt_popularity_context,
+    build_book_formats,
+    build_detail_link_sections,
     enrich_season_cards,
 )
 from app.detail_related import (
@@ -75,17 +76,16 @@ from app.models import (
     Item,
     MediaTypes,
     Sources,
-    Status,
 )
 from app.models.episode_runtimes import build_season_runtime_index
-from app.providers import services, tmdb
+from app.providers import rottentomatoes, services, tmdb
 from app.public_reviews import ReviewTarget, providers_for_target
-from app.services import metadata_resolution, opencritic_scores, youtube_game_watch
+from app.services import metadata_resolution, opencritic_scores
 from app.services.metadata_fallback import stored_metadata_fallback
 from app.tag_views import (
-    _build_detail_tag_sections,
     _detail_request_url,
     _resolve_detail_tag_genres,
+    build_detail_tag_sections,
 )
 from app.track_modal_views import _DummyPodcastWrapper
 from app.view_constants import (
@@ -292,6 +292,97 @@ def youtube_player(request):
     return response
 
 
+def _detail_skeleton_heights(
+    media_metadata,
+    media_type,
+    *,
+    studios_count=0,
+    has_collection_data=False,
+    has_details=False,
+    genres_count=0,
+):
+    """Estimate the deferred secondary fragment's height for its skeleton.
+
+    The shell cannot render the fragment (it is deliberately deferred), so the
+    placeholder reserves the section's settled height from the same metadata
+    the fragment will use. The constants follow the detail grid's card sizes;
+    they only need to keep content below from jumping while the fragment loads.
+    """
+    related = media_metadata.get("related") or {}
+    seasons = len(related.get("seasons") or [])
+    recommendations = len(related.get("recommendations") or [])
+    related_items = sum(
+        len(items)
+        for name, items in related.items()
+        if name not in ("seasons", "recommendations") and isinstance(items, list)
+    )
+    cast = min(len(media_metadata.get("cast") or []), 20)
+    crew = min(len(media_metadata.get("crew") or []), 20)
+    detail_rows = len(media_metadata.get("details") or {}) if has_details else 0
+
+    def sidebar(mobile):
+        total = 0
+        if detail_rows:
+            total += 72 + detail_rows * 64 if mobile else 44 + 32 + detail_rows * 20
+        else:
+            total += 100
+        if genres_count:
+            rows = max(1, math.ceil(genres_count / (4 if mobile else 2)))
+            total += 68 + 56 + (rows - 1) * 32 if mobile else 68 + 32 + rows * 32
+        if studios_count:
+            total += 68 + 56 + studios_count * 16 if mobile else 68 + 32 + studios_count * 20
+        if mobile and has_collection_data and media_type in ("tv", "season"):
+            total += 200
+        else:
+            total += 124
+        return total
+
+    def section(rows, card_height, columns, gap):
+        if not rows:
+            return 0
+        grid_rows = math.ceil(rows / columns)
+        return 44 + grid_rows * card_height + (grid_rows - 1) * gap
+
+    def main(mobile):
+        card_height = 162 if mobile else 233
+        columns = 3 if mobile else 5
+        gap = 12 if mobile else 16
+        heights = [
+            section(related_items, card_height, columns, gap),
+            section(seasons, card_height, columns, gap),
+            240 if cast else 0,
+            240 if crew else 0,
+            207 if mobile and recommendations else 264 if recommendations else 0,
+        ]
+        heights = [height for height in heights if height]
+        return sum(heights) + 32 * (len(heights) - 1) + (32 if heights else 0)
+
+    has_section_data = any((related_items, seasons, cast, crew, recommendations))
+    if not has_section_data:
+        # The shell's metadata does not include the provider's related/cast/crew
+        # payloads (they are fetched for the deferred fragment), so reserve the
+        # settled height of the sections those payloads normally produce.
+        defaults = {
+            "movie": (1246, 2251),
+            "tv": (1495, 2288),
+            "anime": (1495, 2288),
+            "season": (1000, 1800),
+            "game": (1200, 2200),
+            "boardgame": (1200, 2200),
+            "book": (484, 460),
+            "comic": (484, 460),
+            "manga": (484, 460),
+            "music": (224, 272),
+        }
+        desktop, mobile = defaults.get(media_type, (620, 620))
+        return {"desktop": desktop, "mobile": mobile}
+
+    promoted = 97 if media_type in ("movie", "tv", "anime") else 0
+    desktop = max(sidebar(False), main(False)) + promoted
+    mobile = sidebar(True) + 24 + main(True) + (promoted if media_type in ("movie", "tv", "anime") else 0)
+    return {"desktop": desktop, "mobile": mobile}
+
+
 @login_not_required
 @require_GET
 def media_details(
@@ -462,7 +553,7 @@ def media_details(
         Sources.AUDIOBOOKSHELF.value,
         Sources.MANUAL.value,
     }:
-        from app.models import PodcastEpisode, PodcastShow, PodcastShowTracker
+        from app.models import PodcastShow, PodcastShowTracker
         from app.providers.services import _podcast_external_links
 
         # Check if this is a show (podcast_uuid) or an episode (episode_uuid)
@@ -532,43 +623,17 @@ def media_details(
                     operation_name="podcast_show_rss_refresh",
                 )
 
-            # Get all episodes for this show, ordered by published date (newest first)
-            # Use Coalesce to handle None published dates (put them at the end)
-            from datetime import datetime
+            # Newest first, undated last: the order every episode page uses.
+            episodes = podcast_views.ordered_episodes(show)
 
-            from django.db.models import DateTimeField, Value
-            from django.db.models.functions import Coalesce
-
-            episodes = (
-                PodcastEpisode.objects.filter(show=show)
-                .annotate(
-                    published_or_old=Coalesce(
-                        "published",
-                        Value(
-                            datetime(1970, 1, 1, tzinfo=UTC),
-                            output_field=DateTimeField(),
-                        ),
-                    ),
-                )
-                .order_by("-published_or_old", "-episode_number")
-            )
-
-            # Get user's podcast entries for this show
+            # The viewer's totals are summed in SQL. A show can hold thousands
+            # of listens, and the page only needs their counts and dates.
             if not public_view:
-                from app.models import Podcast
-
-                user_podcasts = list(
-                    Podcast.objects.filter(
-                        user=request.user,
-                        show=show,
-                    ).select_related("episode", "item")
-                )
-                total_listened = len(user_podcasts)
-                total_minutes = sum(podcast.progress or 0 for podcast in user_podcasts)
+                listen_totals = podcast_views.podcast_show_totals(request.user, show)
             else:
-                user_podcasts = []
-                total_listened = 0
-                total_minutes = 0
+                listen_totals = {"listened": 0, "minutes": 0}
+            total_listened = listen_totals["listened"]
+            total_minutes = listen_totals["minutes"]
 
             # Build episode items - create Item objects for enrichment
             # Initially load first 20 episodes, rest will be loaded via infinite scroll
@@ -661,44 +726,6 @@ def media_details(
                         episode_media.id,
                         [],
                     )[:10]
-
-                # Create adapter objects for music-style modal (like track_modal does)
-                class PodcastEpisodeAdapter:
-                    """Adapter to make PodcastEpisode work like Track in template."""
-
-                    def __init__(self, episode):
-                        self.title = episode.title
-                        self.track_number = episode.episode_number
-                        self.duration_formatted = (
-                            self._format_duration(episode.duration)
-                            if episode.duration
-                            else None
-                        )
-                        self.musicbrainz_recording_id = None  # Not used for podcasts
-                        self.id = episode.id
-                        self.published = (
-                            episode.published
-                        )  # For "Published date" button
-                        self.episode_uuid = (
-                            episode.episode_uuid
-                        )  # For form submission when music is None
-
-                    def _format_duration(self, seconds):
-                        """Format duration in seconds to MM:SS or H:MM:SS."""
-                        hours = seconds // 3600
-                        minutes = (seconds % 3600) // 60
-                        secs = seconds % 60
-                        if hours > 0:
-                            return f"{hours}:{minutes:02d}:{secs:02d}"
-                        return f"{minutes}:{secs:02d}"
-
-                class PodcastShowAdapter:
-                    """Adapter to make PodcastShow work like Album in template."""
-
-                    def __init__(self, show):
-                        self.image = show.image or settings.IMG_NONE
-                        self.release_date = None  # Podcasts don't have release dates
-                        self.id = show.id
 
                 # Get all Podcast entries for this episode to aggregate history
                 all_podcasts = podcasts_by_episode.get(episode_obj.id, [])
@@ -816,11 +843,14 @@ def media_details(
                 episode_list.append(
                     {
                         "title": episode_obj.title,
+                        "description": episode_obj.description or "",
                         "episode_number": episode_obj.episode_number or 0,
-                        "image": show.image or settings.IMG_NONE,  # Use show image
+                        "image": episode_obj.image
+                        or show.image
+                        or settings.IMG_NONE,
                         "air_date": episode_obj.published,
                         "runtime": duration_str,
-                        "overview": "",  # Podcast episodes don't have descriptions from API
+                        "overview": episode_obj.description or "",
                         "website_url": episode_obj.website_url,
                         "history": episode_history,
                         "media": episode_media,
@@ -830,8 +860,10 @@ def media_details(
                         "source": episode_item.source,
                         "media_type": episode_item.media_type,
                         # Add adapter objects for music-style modal
-                        "track_adapter": PodcastEpisodeAdapter(episode_obj),
-                        "album_adapter": PodcastShowAdapter(show),
+                        "track_adapter": podcast_views.PodcastEpisodeAdapter(
+                            episode_obj,
+                        ),
+                        "album_adapter": podcast_views.PodcastShowAdapter(show),
                         "music_wrapper": podcast_wrapper,
                     }
                 )
@@ -865,35 +897,14 @@ def media_details(
 
             podcast_play_stats = None
             activity_subtitle = None
-            if not public_view and user_podcasts:
-                range_start_candidates = []
-                range_end_candidates = []
-                completed_entries = 0
-                total_progress_minutes = 0
-
-                for entry in user_podcasts:
-                    range_start = entry.start_date or entry.end_date or entry.created_at
-                    range_end = entry.end_date or entry.start_date or entry.created_at
-                    if range_start:
-                        range_start_candidates.append(range_start)
-                    if range_end:
-                        range_end_candidates.append(range_end)
-                    if entry.end_date or entry.status == Status.COMPLETED.value:
-                        completed_entries += 1
-                    total_progress_minutes += int(entry.progress or 0)
-
-                total_listened_minutes = total_progress_minutes
+            if not public_view and total_listened:
                 podcast_play_stats = {
-                    "first_played": min(range_start_candidates)
-                    if range_start_candidates
-                    else None,
-                    "last_played": max(range_end_candidates)
-                    if range_end_candidates
-                    else None,
-                    "total_minutes": total_listened_minutes,
-                    "total_hours": total_listened_minutes // 60,
-                    "total_minutes_remainder": total_listened_minutes % 60,
-                    "total_plays": completed_entries or total_listened,
+                    "first_played": listen_totals["first_played"],
+                    "last_played": listen_totals["last_played"],
+                    "total_minutes": total_minutes,
+                    "total_hours": total_minutes // 60,
+                    "total_minutes_remainder": total_minutes % 60,
+                    "total_plays": listen_totals["completed"] or total_listened,
                 }
                 activity_subtitle = _build_detail_activity_subtitle(
                     MediaTypes.PODCAST.value,
@@ -907,9 +918,15 @@ def media_details(
                 "media": media_metadata,
                 "media_type": media_type,
                 "current_instance": tracker,  # Use tracker as current_instance for compatibility
-                "user_medias": user_podcasts,  # Episodes user has listened to
+                # Podcast templates only ask whether the viewer has listened.
+                "user_medias": total_listened > 0,
                 "podcast_show": show,
                 "podcast_tracker": tracker,
+                "episode_manager_props": (
+                    None
+                    if public_view
+                    else podcast_views.episode_manager_props(request, show)
+                ),
                 "episodes": episode_list,  # Use episode_list with adapter objects
                 "paginated_episodes": episode_list,  # For fragment compatibility
                 "total_episodes": total_episodes_count,
@@ -926,7 +943,7 @@ def media_details(
                 "show_id": show.id,  # For API endpoint
                 # The show's website belongs in the same links popover every
                 # other detail page uses, rather than a podcast-only widget.
-                "detail_link_sections": _build_detail_link_sections(
+                "detail_link_sections": build_detail_link_sections(
                     media_metadata,
                     media_type,
                     source,
@@ -1765,11 +1782,22 @@ def media_details(
     # Enrich related items with user tracking data
     # For public views, use list owner's data if available
     if render_secondary_only and media_metadata.get("related"):
+        # The viewer's show rows already hold their seasons and episodes; the
+        # season cards reuse them instead of loading them all again.
+        preloaded_seasons = None
+        if list_owner is None and user_medias:
+            preloaded_seasons = [
+                season
+                for user_media in user_medias
+                if "seasons" in getattr(user_media, "_prefetched_objects_cache", {})
+                for season in user_media.seasons.all()
+            ]
         enrich_detail_related_cards(
             request,
             media_metadata,
             media_type=media_type,
             tracking_user=list_owner,
+            preloaded_seasons=preloaded_seasons,
         )
         if (
             media_type == MediaTypes.ANIME.value
@@ -1905,6 +1933,18 @@ def media_details(
             media_type=media_type,
             title=media_metadata.get("title") or detail_item.title,
         )
+    detail_skeleton_heights = (
+        _detail_skeleton_heights(
+            media_metadata,
+            media_type,
+            studios_count=len(studios_linked or []),
+            has_collection_data=has_collection_data,
+            has_details=bool(media_metadata.get("details")),
+            genres_count=len(media_metadata.get("genres") or []),
+        )
+        if defer_detail_secondary
+        else {"desktop": 0, "mobile": 0}
+    )
 
     if media_type in [
         MediaTypes.TV.value,
@@ -2165,11 +2205,16 @@ def media_details(
             }
             carousel_supported = True
 
+    book_formats = (
+        [] if public_view else build_book_formats(request.user, detail_item)
+    )
     context = {
         "user": request.user,
         "media": media_metadata,
         "media_type": media_type,
         "match_item": detail_item,
+        "book_formats": book_formats,
+        "book_formats_replaces": "format" if book_formats else "",
         "authors_linked": authors_linked,
         "issue_extra_details": (
             _issue_extra_details(media_metadata, authors_linked)
@@ -2211,14 +2256,17 @@ def media_details(
         "mal_score": mal_score,
         "opencritic_score": opencritic_score,
         "game_lengths": game_lengths,
-        "youtube_watch": (
-            youtube_game_watch.watched_for_game(request.user, detail_item)
+        "youtube_watch_url": (
+            reverse(
+                "api_media_detail_page",
+                kwargs={"media_type": media_type, "source": detail_item.source, "media_id": detail_item.media_id},
+            )
             if render_secondary_only
             and media_type == MediaTypes.GAME.value
             and detail_item
             and request.user.is_authenticated
             and not public_view
-            else None
+            else ""
         ),
         "game_lengths_pending": game_lengths_refresh_pending
         and not (game_lengths and game_lengths.get("available")),
@@ -2237,14 +2285,28 @@ def media_details(
         "watch_provider_region": request.user.watch_provider_region
         if request.user.is_authenticated
         else None,
-        "detail_link_sections": _build_detail_link_sections(
+        "detail_link_sections": build_detail_link_sections(
             media_metadata,
             media_type,
             identity_provider,
             display_provider,
             item=detail_item,
+            # The secondary fragment has no links menu, so it skips the lookups.
+            viewer=None if public_view or render_secondary_only else request.user,
         ),
-        "detail_tag_sections": _build_detail_tag_sections(
+        "rt_extras_url": (
+            reverse(
+                "rt_extras",
+                kwargs={
+                    "source": source,
+                    "media_type": media_type,
+                    "media_id": media_id,
+                },
+            )
+            if media_type in rottentomatoes.LINKED_MEDIA_TYPES
+            else None
+        ),
+        "detail_tag_sections": build_detail_tag_sections(
             media_metadata,
             detail_item,
             request.user,
@@ -2305,6 +2367,8 @@ def media_details(
         "detail_return_url": detail_return_url,
         "detail_secondary_fragment_url": detail_secondary_fragment_url,
         "defer_detail_secondary": defer_detail_secondary,
+        "detail_secondary_skeleton_desktop": detail_skeleton_heights["desktop"],
+        "detail_secondary_skeleton_mobile": detail_skeleton_heights["mobile"],
         "render_secondary_only": render_secondary_only,
         "carousel_supported": carousel_supported,
         "initial_carousel": initial_carousel,

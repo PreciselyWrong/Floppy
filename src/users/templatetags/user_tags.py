@@ -203,6 +203,18 @@ SOURCES_CONFIG = {
         "name": "Plex",
         "logo": static("img/plex-logo.svg"),
     },
+    "jellyfin": {
+        "name": "Jellyfin",
+        "logo": static("img/jellyfin-logo.svg"),
+    },
+    "emby": {
+        "name": "Emby",
+        "logo": static("img/emby-logo.png"),
+    },
+    "seerr": {
+        "name": "Seerr",
+        "logo": static("img/seerr-logo.svg"),
+    },
     "audiobookshelf": {
         "name": "Audiobookshelf",
         "logo": static("img/audiobookshelf-logo.svg"),
@@ -233,7 +245,7 @@ SOURCES_CONFIG = {
     },
     "gpodder": {
         "name": "GPodder",
-        "logo": static("favicon/apple-touch-icon.png"),
+        "logo": static("img/gpodder-logo.svg"),
     },
     "lastfm": {
         "name": "Last.fm",
@@ -269,7 +281,7 @@ SOURCES_CONFIG = {
     },
     "storygraph": {
         "name": "StoryGraph",
-        "logo": static("img/storygraph-logo.svg"),
+        "logo": static("img/storygraph-logo.png"),
     },
     "youtube": {
         "name": "YouTube",
@@ -285,11 +297,11 @@ SOURCES_CONFIG = {
     },
     "radarr": {
         "name": "Radarr",
-        "logo": static("img/plex-logo.svg"),
+        "logo": static("img/radarr-logo.svg"),
     },
     "sonarr": {
         "name": "Sonarr",
-        "logo": static("img/plex-logo.svg"),
+        "logo": static("img/sonarr-logo.svg"),
     },
     "mylar": {
         "name": "Mylar3",
@@ -314,34 +326,33 @@ def source_name(slug):
 
 
 @register.simple_tag
-def source_display(source_name):
-    """Generate HTML display for a media source with logo and name."""
+def source_display(source_name, label=None, heading_level=4):
+    """Render the shared source identity, with a label fallback for catalog entries."""
     info = SOURCES_CONFIG.get(source_name)
+    name = label or (info["name"] if info else source_name)
+    heading = f"h{heading_level}" if heading_level in {2, 3, 4} else "span"
     if not info:
-        return format_html('<h4 class="font-medium">{}</h4>', source_name)
-
-    html = f"""
-        <div class="flex items-center">
-            <img alt="{info["name"]}" class="w-6 h-6 mr-2" src="{info["logo"]}">
-            <h4 class="font-medium">{info["name"]}</h4>
-        </div>
-    """
-
-    return format_html(html)
+        return format_html('<{} class="font-medium min-w-0 break-words">{}</{}>', heading, name, heading)
+    return format_html(
+        '<div class="flex items-center min-w-0">'
+        '<img alt="{}" class="w-6 h-6 mr-2 shrink-0" src="{}">'
+        '<{} class="font-medium min-w-0 break-words">{}</{}></div>',
+        name, info["logo"], heading, name, heading,
+    )
 
 
 @register.filter
 def date_format_display(format_value):
     """Display the human-readable name for date format values."""
     format_display_map = {
-        "system_default": "System default — Aug 12, 2025 / 12 Aug 2025",
-        "iso_8601": "ISO 8601 — 2025-08-12",
-        "month_d_yyyy": "Month D, YYYY — Aug 12, 2025",
-        "d_mon_yyyy": "D Mon YYYY — 12 Aug 2025",
-        "m_d_yyyy": "M/D/YYYY — 08/12/2025",
-        "d_m_yyyy": "D/M/YYYY — 12/08/2025",
-        "dd_mm_yyyy": "DD.MM.YYYY — 12.08.2025",
-        "yyyy_mm_dd": "YYYY/MM/DD — 2025/08/12",
+        "system_default": "System default: Aug 12, 2025 / 12 Aug 2025",
+        "iso_8601": "ISO 8601: 2025-08-12",
+        "month_d_yyyy": "Month D, YYYY: Aug 12, 2025",
+        "d_mon_yyyy": "D Mon YYYY: 12 Aug 2025",
+        "m_d_yyyy": "M/D/YYYY: 08/12/2025",
+        "d_m_yyyy": "D/M/YYYY: 12/08/2025",
+        "dd_mm_yyyy": "DD.MM.YYYY: 12.08.2025",
+        "yyyy_mm_dd": "YYYY/MM/DD: 2025/08/12",
     }
     return format_display_map.get(format_value, format_value)
 
@@ -396,11 +407,11 @@ def detail_layout_family(media_type):
 def time_format_display(format_value):
     """Display the human-readable name for time format values."""
     format_display_map = {
-        "system_default": "System default — 6:45 PM / 18:45",
-        "h_mm_ampm": "12-hour (h:mm AM/PM) — 6:45 PM",
-        "hh_mm_ampm": "12-hour, leading zero (hh:mm AM/PM) — 06:45 PM",
-        "hh_mm": "24-hour (HH:mm) — 18:45",
-        "hh_mm_ss": "24-hour with seconds (HH:mm:ss) — 18:45:00",
+        "system_default": "System default: 6:45 PM / 18:45",
+        "h_mm_ampm": "12-hour (h:mm AM/PM): 6:45 PM",
+        "hh_mm_ampm": "12-hour, leading zero (hh:mm AM/PM): 06:45 PM",
+        "hh_mm": "24-hour (HH:mm): 18:45",
+        "hh_mm_ss": "24-hour with seconds (HH:mm:ss): 18:45:00",
     }
     return format_display_map.get(format_value, format_value)
 

@@ -18,7 +18,25 @@ from app import (
     statistics_refresh,
     statistics_sync,
 )
-from app.models import Item, MediaTypes, Movie, Sources, Status
+from app.models import (
+    Album,
+    Artist,
+    BoardGame,
+    Book,
+    BookListeningSession,
+    Comic,
+    Item,
+    Manga,
+    MediaTypes,
+    Movie,
+    Music,
+    Podcast,
+    PodcastEpisode,
+    PodcastShow,
+    Sources,
+    Status,
+    Track,
+)
 from app.statistics_aggregator import (
     _aggregate_minutes_per_media_type_from_days,
     _build_combined_hours_charts,
@@ -411,6 +429,375 @@ class StatisticsHourBucketTests(TestCase):
         self.assertEqual(
             _aggregate_minutes_per_media_type_from_days(self.user, [midnight.date()]),
             {"movie": 210},
+        )
+
+
+class StatisticsBoardGameDayTests(TestCase):
+    """Board game play counts and elapsed minutes remain separate."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = get_user_model().objects.create_user(
+            username="stats-boardgame-user",
+            password="secret123",
+        )
+        self.day = timezone.make_aware(datetime(2025, 1, 15, 12))
+
+    def tearDown(self):
+        cache.clear()
+
+    def _boardgame(self, key, progress, start, end):
+        item = Item.objects.create(
+            media_id=key,
+            source=Sources.MANUAL.value,
+            media_type=MediaTypes.BOARDGAME.value,
+            title=key,
+        )
+        BoardGame.objects.create(
+            item=item,
+            user=self.user,
+            status=Status.COMPLETED.value,
+            progress=progress,
+            start_date=start,
+            end_date=end,
+        )
+        return item
+
+    def _day_stats(self):
+        return statistics_cache.build_stats_for_day(self.user.id, self.day.date())
+
+    def test_play_ending_today_counts_minutes_play_and_top_played(self):
+        item = self._boardgame("bg-same-day", 2, self.day - timedelta(minutes=90), self.day)
+
+        stats = self._day_stats()
+
+        key = MediaTypes.BOARDGAME.value
+        self.assertEqual(stats["totals"]["minutes_by_type"][key], 90)
+        self.assertEqual(stats["daily_minutes_by_type"][key], 90)
+        self.assertEqual(stats["hour_minutes"][key], {"10": 30, "11": 60})
+        self.assertEqual(stats["totals"]["plays_by_type"][key], 2)
+        self.assertEqual(stats["activity"]["count"], 2)
+        self.assertEqual(stats["top_played"][key][str(item.id)]["plays"], 2)
+        self.assertEqual(stats["top_played"][key][str(item.id)]["minutes"], 2)
+        self.assertIn(str(item.id), stats["items"][key])
+
+    def test_multi_day_span_spreads_daily_time_without_counting_a_play(self):
+        self._boardgame(
+            "bg-span",
+            3,
+            self.day - timedelta(days=1),
+            self.day + timedelta(days=1),
+        )
+
+        stats = self._day_stats()
+
+        key = MediaTypes.BOARDGAME.value
+        self.assertEqual(stats["daily_minutes_by_type"][key], 1440)
+        self.assertEqual(stats["totals"]["minutes_by_type"][key], 1440)
+        self.assertEqual(stats["top_played"].get(key, {}), {})
+
+    def test_zero_progress_records_item_but_no_time(self):
+        item = self._boardgame("bg-zero", 0, self.day, self.day)
+
+        stats = self._day_stats()
+
+        key = MediaTypes.BOARDGAME.value
+        self.assertIn(str(item.id), stats["items"][key])
+        self.assertEqual(stats["totals"]["minutes_by_type"].get(key, 0), 0)
+        self.assertEqual(stats["daily_minutes_by_type"].get(key, 0), 0)
+
+    def test_known_runtime_takes_precedence_over_elapsed_time(self):
+        item = self._boardgame(
+            "bg-runtime", 2, self.day - timedelta(hours=5), self.day,
+        )
+        item.runtime_minutes = 40
+        item.save(update_fields=["runtime_minutes"])
+        stats = self._day_stats()
+        key = MediaTypes.BOARDGAME.value
+        self.assertEqual(stats["totals"]["minutes_by_type"][key], 80)
+        self.assertEqual(stats["totals"]["plays_by_type"][key], 2)
+
+
+class StatisticsAudiobookDayTests(TestCase):
+    """Pages and listening minutes are counted apart, never summed."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = get_user_model().objects.create_user(
+            username="stats-audiobook-user",
+            password="secret123",
+        )
+        self.day = timezone.make_aware(datetime(2025, 3, 10, 12))
+
+    def tearDown(self):
+        cache.clear()
+
+    def _book(self, key, fmt, progress, *, end=None):
+        item = Item.objects.create(
+            media_id=key,
+            source=Sources.MANUAL.value,
+            media_type=MediaTypes.BOOK.value,
+            title=key,
+            format=fmt,
+        )
+        return Book.objects.create(
+            item=item,
+            user=self.user,
+            status=Status.COMPLETED.value,
+            progress=progress,
+            start_date=end or self.day,
+            end_date=end or self.day,
+        )
+
+    def test_audiobook_minutes_do_not_become_pages(self):
+        self._book("ebook", "ebook", 120)
+        audio = self._book("audio", "audiobook", 300)
+        BookListeningSession.objects.create(
+            book=audio, session_id="s1", started_at=self.day, minutes=84,
+        )
+
+        stats = statistics_cache.build_stats_for_day(self.user.id, self.day.date())
+
+        key = MediaTypes.BOOK.value
+        self.assertEqual(stats["daily_reading_units"][key], 120)
+        self.assertEqual(stats["totals"]["listening_minutes"], 84)
+
+    def test_reading_time_and_pages_are_separate(self):
+        book = self._book("reading-time", "ebook", 120)
+        book.start_date = self.day - timedelta(hours=3)
+        book.reading_time = 45
+        book.save(update_fields=["start_date", "reading_time"])
+        stats = statistics_cache.build_stats_for_day(self.user.id, self.day.date())
+        key = MediaTypes.BOOK.value
+        self.assertEqual(stats["daily_reading_units"][key], 120)
+        self.assertEqual(stats["daily_minutes_by_type"][key], 45)
+        self.assertEqual(stats["totals"]["minutes_by_type"][key], 45)
+
+    def test_missing_reading_time_uses_interval(self):
+        book = self._book("reading-elapsed", "ebook", 120)
+        book.start_date = self.day - timedelta(hours=3)
+        book.save(update_fields=["start_date"])
+        stats = statistics_cache.build_stats_for_day(self.user.id, self.day.date())
+        key = MediaTypes.BOOK.value
+        self.assertEqual(stats["daily_reading_units"][key], 120)
+        self.assertEqual(stats["daily_minutes_by_type"][key], 180)
+        self.assertEqual(stats["totals"]["minutes_by_type"][key], 180)
+
+    def test_comic_and_manga_keep_units_separate_from_elapsed_time(self):
+        for model, media_type in ((Comic, MediaTypes.COMIC), (Manga, MediaTypes.MANGA)):
+            with self.subTest(media_type=media_type):
+                item = Item.objects.create(
+                    media_id=f"elapsed-{media_type.value}", source=Sources.MANUAL.value,
+                    media_type=media_type.value, title="Reading example",
+                )
+                model.objects.create(
+                    item=item, user=self.user, status=Status.COMPLETED.value,
+                    progress=12, start_date=self.day - timedelta(hours=2), end_date=self.day,
+                )
+                stats = statistics_cache.build_stats_for_day(self.user.id, self.day.date())
+                self.assertEqual(stats["daily_reading_units"][media_type.value], 12)
+                self.assertEqual(stats["totals"]["minutes_by_type"][media_type.value], 120)
+
+    def test_listening_only_day_is_active(self):
+        audio = self._book("audio2", "audiobook", 300, end=self.day - timedelta(days=9))
+        BookListeningSession.objects.create(
+            book=audio, session_id="s1", started_at=self.day, minutes=47,
+        )
+
+        stats = statistics_cache.build_stats_for_day(self.user.id, self.day.date())
+
+        self.assertEqual(stats["totals"]["listening_minutes"], 47)
+        self.assertGreaterEqual(stats["activity"]["count"], 1)
+
+    def test_saving_a_session_marks_its_statistics_day_dirty(self):
+        from app.models import StatisticsDirtyDay
+
+        audio = self._book("audio3", "audiobook", 10)
+        StatisticsDirtyDay.objects.all().delete()
+
+        BookListeningSession.objects.create(
+            book=audio, session_id="s1", started_at=self.day, minutes=30,
+        )
+
+        self.assertTrue(
+            StatisticsDirtyDay.objects.filter(
+                user=self.user, day=self.day.date(),
+            ).exists(),
+        )
+
+    def test_legacy_consumption_keeps_pages_and_listening_apart(self):
+        from app import statistics as stats_module
+
+        self._book("ebook2", "ebook", 120)
+        audio = self._book("audio4", "audiobook", 300)
+        BookListeningSession.objects.create(
+            book=audio, session_id="s1", started_at=self.day, minutes=84,
+        )
+
+        result = stats_module.get_reading_consumption_stats(
+            {MediaTypes.BOOK.value: Book.objects.filter(user=self.user)},
+            None,
+            None,
+            MediaTypes.BOOK.value,
+        )
+
+        self.assertEqual(result["units"]["total"], 120)
+        self.assertEqual(result["listening"]["minutes"], 84)
+        self.assertEqual(result["listening"]["formatted"], "1h 24min")
+
+
+class StatisticsMusicDayTests(TestCase):
+    """Music plays count once, with runtime from the track and rollups."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = get_user_model().objects.create_user(
+            username="stats-music-user",
+            password="secret123",
+        )
+        self.day = timezone.make_aware(datetime(2025, 1, 15, 12))
+        self.artist = Artist.objects.create(name="Day Artist", genres=["rock"])
+        self.album = Album.objects.create(title="Day Album", artist=self.artist)
+
+    def tearDown(self):
+        cache.clear()
+
+    def _music(self, key, duration_ms):
+        track = Track.objects.create(
+            album=self.album, title=key, track_number=1, duration_ms=duration_ms
+        )
+        item = Item.objects.create(
+            media_id=key,
+            source=Sources.MANUAL.value,
+            media_type=MediaTypes.MUSIC.value,
+            title=key,
+        )
+        return Music.objects.create(
+            item=item,
+            user=self.user,
+            album=self.album,
+            artist=self.artist,
+            track=track,
+            status=Status.COMPLETED.value,
+            progress=1,
+            start_date=self.day,
+            end_date=self.day,
+        )
+
+    def test_play_adds_runtime_play_hour_and_rollups(self):
+        music = self._music("song", 180000)
+
+        stats = statistics_cache.build_stats_for_day(self.user.id, self.day.date())
+
+        key = MediaTypes.MUSIC.value
+        self.assertEqual(stats["totals"]["minutes_by_type"][key], 3)
+        self.assertEqual(stats["totals"]["plays_by_type"][key], 1)
+        self.assertEqual(stats["daily_minutes_by_type"][key], 3)
+        self.assertEqual(stats["hour_counts"][key], {"12": 1})
+        self.assertEqual(stats["top_played"][key][str(music.item_id)]["plays"], 1)
+        rollups = stats["music"]
+        self.assertEqual(rollups["tracks"][str(music.id)]["minutes"], 3)
+        self.assertEqual(rollups["artists"][str(self.artist.id)]["plays"], 1)
+        self.assertEqual(rollups["albums"][str(self.album.id)]["minutes"], 3)
+        self.assertEqual(rollups["genres"]["Rock"]["plays"], 1)
+
+    def test_play_without_runtime_counts_play_but_no_minutes(self):
+        self._music("silent", 0)
+
+        stats = statistics_cache.build_stats_for_day(self.user.id, self.day.date())
+
+        key = MediaTypes.MUSIC.value
+        self.assertEqual(stats["totals"]["plays_by_type"][key], 1)
+        self.assertEqual(stats["totals"]["minutes_by_type"].get(key, 0), 0)
+        self.assertEqual(stats["top_played"].get(key, {}), {})
+
+
+class StatisticsPodcastDayTests(TestCase):
+    """Podcast plays count once, with runtime from the episode and show rollups."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = get_user_model().objects.create_user(
+            username="stats-podcast-user",
+            password="secret123",
+        )
+        self.day = timezone.make_aware(datetime(2025, 1, 15, 12))
+        self.show = PodcastShow.objects.create(
+            podcast_uuid="show-uuid-1", title="Day Show", slug="day-show"
+        )
+
+    def tearDown(self):
+        cache.clear()
+
+    def _podcast(self, key, duration_seconds, *, with_episode=True, progress=0):
+        item = Item.objects.create(
+            media_id=key,
+            source=Sources.MANUAL.value,
+            media_type=MediaTypes.PODCAST.value,
+            title=key,
+        )
+        episode = (
+            PodcastEpisode.objects.create(
+                show=self.show,
+                episode_uuid=f"ep-{key}",
+                title=f"Episode {key}",
+                duration=duration_seconds,
+            )
+            if with_episode
+            else None
+        )
+        return Podcast.objects.create(
+            item=item,
+            user=self.user,
+            show=self.show if with_episode else None,
+            episode=episode,
+            status=Status.COMPLETED.value,
+            progress=progress,
+            start_date=self.day,
+            end_date=self.day,
+        )
+
+    def _day_stats(self):
+        return statistics_cache.build_stats_for_day(self.user.id, self.day.date())
+
+    def test_play_adds_runtime_play_hour_and_rollups(self):
+        podcast = self._podcast("pod", 1800)
+
+        stats = self._day_stats()
+
+        key = MediaTypes.PODCAST.value
+        self.assertEqual(stats["totals"]["minutes_by_type"][key], 30)
+        self.assertEqual(stats["totals"]["plays_by_type"][key], 1)
+        self.assertEqual(stats["daily_minutes_by_type"][key], 30)
+        self.assertEqual(stats["hour_counts"][key], {"12": 1})
+        self.assertIn(str(podcast.item_id), stats["items"][key])
+        rollups = stats["podcast"]
+        self.assertEqual(rollups["shows"][str(self.show.id)]["plays"], 1)
+        self.assertEqual(rollups["shows"][str(self.show.id)]["title"], "Day Show")
+        episode_stats = rollups["episodes"][str(podcast.episode_id)]
+        self.assertEqual(episode_stats["title"], f"Episode {podcast.item.title}")
+        self.assertEqual(episode_stats["duration_seconds"], 1800)
+
+    def test_play_without_runtime_is_skipped(self):
+        self._podcast("silent", 0, with_episode=False)
+
+        stats = self._day_stats()
+
+        key = MediaTypes.PODCAST.value
+        self.assertEqual(stats["totals"]["plays_by_type"].get(key, 0), 0)
+        self.assertEqual(stats["totals"]["minutes_by_type"].get(key, 0), 0)
+
+    def test_progress_stands_in_when_episode_runtime_is_unknown(self):
+        podcast = self._podcast("progress", 0, with_episode=False, progress=12)
+
+        stats = self._day_stats()
+
+        key = MediaTypes.PODCAST.value
+        self.assertEqual(stats["totals"]["minutes_by_type"][key], 12)
+        self.assertEqual(stats["totals"]["plays_by_type"][key], 1)
+        # Without a show, the rollup is keyed by the entry and titled from the item.
+        self.assertEqual(
+            stats["podcast"]["shows"][str(podcast.id)]["title"], podcast.item.title
         )
 
 
@@ -1243,8 +1630,10 @@ class RequestPathDayBuildTests(TestCase):
         mock_apply_async.assert_called_once()
 
     def test_eager_mode_still_builds_inline(self):
+        # Eager reads build missing days through the sync's slice builder,
+        # which calls the day builder from its own module.
         with patch(
-            "app.statistics_aggregator.build_stats_for_day",
+            "app.statistics_day_builder.build_stats_for_day",
             return_value={"totals": {"minutes_by_type": {"movie": 60}}},
         ) as mock_build_day:
             result = statistics_cache.get_statistics_minutes_by_type(
@@ -1328,7 +1717,7 @@ class StatisticsChartPreparationTests(SimpleTestCase):
         self.assertEqual(len(result["all"]), 7)
         self.assertTrue(all(len(row) == 24 for row in result["all"]))
 
-    def test_hour_charts_combine_elapsed_time_without_reading_units(self):
+    def test_hour_charts_combine_elapsed_time_including_reading(self):
         result = _build_combined_hours_charts(
             {
                 "movie": {"2026-09-05": 90},
@@ -1337,7 +1726,7 @@ class StatisticsChartPreparationTests(SimpleTestCase):
             },
             {"movie": {"13": 90}, "tv": {"13": 30}, "book": {"13": 600}},
         )
-        self.assertEqual(result["by_month"]["all"]["datasets"][0]["data"][8], 2)
-        self.assertEqual(result["by_time_of_day"]["all"]["datasets"][0]["data"][13], 2)
+        self.assertEqual(result["by_month"]["all"]["datasets"][0]["data"][8], 12)
+        self.assertEqual(result["by_time_of_day"]["all"]["datasets"][0]["data"][13], 12)
         self.assertEqual(result["by_month"]["movie"]["datasets"][0]["data"][8], 1.5)
-        self.assertNotIn("book", result["by_month"])
+        self.assertEqual(result["by_month"]["book"]["datasets"][0]["data"][8], 10)

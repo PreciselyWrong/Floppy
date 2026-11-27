@@ -21,6 +21,8 @@ from dataclasses import field as dataclass_field
 from django.conf import settings
 from django.core.cache import cache
 
+from app.log_safety import redact_secrets
+
 logger = logging.getLogger(__name__)
 
 CACHE_KEY = "provider_credentials_instance"
@@ -88,6 +90,11 @@ class ProviderCredentialSpec:
     validator: object = None
     user_fields: tuple[str, ...] = dataclass_field(default_factory=tuple)
     setup_hint: str = ""
+    # The key belongs to Floppy, not to its users: the provider only issues it
+    # to the app. No credential form, "Get a key" link or credential status is
+    # shown, nothing can be saved over it from Settings, and only the
+    # environment can replace it (a rebrand or public host with its own key).
+    bundled_only: bool = False
 
     def personal_fields(self):
         """Return the fields a user may override personally."""
@@ -99,6 +106,47 @@ class ProviderCredentialSpec:
 
 
 VALIDATION_TIMEOUT = 10
+
+
+def _probe_reason(response):
+    """Return the provider's own explanation for a rejected credential.
+
+    The status code alone cannot tell a user why a key failed: Hardcover says
+    "Missing scopes: read:me" in its error body. Read the common JSON shapes
+    and fall back to a short, redacted slice of the response text.
+    """
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    if isinstance(payload, dict):
+        # OAuth-style errors, like Hardcover's insufficient_scope body.
+        for key in ("error_description", "message"):
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip():
+                return redact_secrets(value.strip())
+        # Some providers wrap the message in an error object.
+        error = payload.get("error")
+        if isinstance(error, str) and error.strip():
+            return redact_secrets(error.strip())
+        if isinstance(error, dict):
+            message = error.get("message")
+            if isinstance(message, str) and message.strip():
+                return redact_secrets(message.strip())
+        # GraphQL errors array, used by several metadata providers.
+        errors = payload.get("errors")
+        if isinstance(errors, list):
+            messages = [
+                item.get("message", "").strip()
+                for item in errors
+                if isinstance(item, dict) and item.get("message")
+            ]
+            if messages:
+                return redact_secrets("; ".join(messages))
+    text = getattr(response, "text", "") or ""
+    if not isinstance(text, str):
+        text = ""
+    return redact_secrets(text.strip()[:200])
 
 
 def _probe(method, url, **kwargs):
@@ -125,12 +173,26 @@ def _probe(method, url, **kwargs):
         requests.codes.forbidden,
         requests.codes.bad_request,
     }:
+        reason = _probe_reason(response)
+        logger.warning(
+            "Credential probe rejected by %s (HTTP %s): %s",
+            url,
+            response.status_code,
+            reason or "no response body",
+        )
+        if reason:
+            return f"the provider rejected that credential ({reason})"
         return "the provider rejected that credential"
     return None
 
 
 def _validate_hardcover(values):
-    """Check a Hardcover token with a minimal GraphQL query."""
+    """Check a Hardcover token with the catalog query metadata uses.
+
+    Hardcover's ``me`` query needs the read:me scope, but metadata search and
+    lookup only need read:catalog. Probing ``me`` rejected valid read:catalog
+    tokens with an unexplained failure (#1857).
+    """
     token = values.get("api_key", "")
     if not token:
         return None
@@ -139,7 +201,7 @@ def _validate_hardcover(values):
     return _probe(
         "POST",
         "https://api.hardcover.app/v1/graphql",
-        json={"query": "{ me { id } }"},
+        json={"query": "{ books_by_pk(id: 1) { id } }"},
         headers={"Authorization": token},
     )
 
@@ -286,6 +348,10 @@ REGISTRY: dict[str, ProviderCredentialSpec] = {
             label="Hardcover",
             description="Book metadata. Free tier is metered per account.",
             docs_url="https://hardcover.app/account/api",
+            setup_hint=(
+                "The token needs the read:catalog scope for book metadata. "
+                "Add read:me as well to import your own Hardcover library."
+            ),
             fields=(CredentialField("api_key", "API token", "HARDCOVER_API"),),
         ),
         ProviderCredentialSpec(
@@ -352,7 +418,7 @@ REGISTRY: dict[str, ProviderCredentialSpec] = {
             slug="wetrakr",
             media_tags=("screen",),
             group=GROUP_ACCOUNTS,
-            user_scope=True,
+            bundled_only=True,
             label="WeTrakr",
             description="Sending your plays, statuses and ratings to WeTrakr.",
             docs_url="https://api.wetrakr.com/",
@@ -418,6 +484,22 @@ REGISTRY: dict[str, ProviderCredentialSpec] = {
             description="Critic scores for games. The free RapidAPI plan is enough.",
             docs_url="https://rapidapi.com/opencritic-opencritic-default/api/opencritic-api",
             fields=(CredentialField("api_key", "RapidAPI key", "OPENCRITIC_API_KEY"),),
+        ),
+        ProviderCredentialSpec(
+            slug="podcastindex",
+            media_tags=("podcasts",),
+            user_scope=True,
+            label="Podcast Index",
+            description="Open podcast directory. Finds shows other sources miss.",
+            docs_url="https://api.podcastindex.org/signup",
+            fields=(
+                CredentialField("api_key", "API key", "PODCASTINDEX_API_KEY"),
+                CredentialField(
+                    "api_secret",
+                    "API secret",
+                    "PODCASTINDEX_API_SECRET",
+                ),
+            ),
         ),
         ProviderCredentialSpec(
             slug="bgg",
@@ -506,8 +588,9 @@ REGISTRY: dict[str, ProviderCredentialSpec] = {
 # Threading a user argument through every provider function would mean touching
 # ~150 signatures across TMDB, TVDB and friends. Instead the request-serving
 # user is published here, mirroring services.interactive_request_scope(). A
-# Celery task runs no middleware, so this stays unset there and background work
-# keeps using the instance key.
+# Celery task runs no middleware, so a task acting for one user (an import, a
+# webhook, a sync) must open this scope itself; work that does not keeps using
+# the instance key.
 _current_user: contextvars.ContextVar = contextvars.ContextVar(
     "_provider_credential_user",
     default=None,

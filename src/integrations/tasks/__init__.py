@@ -1,4 +1,5 @@
 from importlib import import_module
+from pathlib import Path
 
 from celery import shared_task
 from django.contrib.auth import get_user_model
@@ -6,6 +7,7 @@ from django.contrib.auth import get_user_model
 _EXPORT_MODULES = {
     "export_tmdb_ratings": "integrations.tasks._ratings",
     "export_wetrakr_library": "integrations.tasks._wetrakr_export",
+    "export_simkl_library": "integrations.tasks._simkl_export",
     **dict.fromkeys(
         (
             "refresh_all_plex_library_indexes",
@@ -117,6 +119,8 @@ _EXPORT_MODULES = {
             "import_simkl",
             "import_sonarr",
             "import_sonarr_recurring",
+    "remove_collection_source_states",
+            "remove_collection_source_states",
             "import_steam",
             "import_storygraph",
             "import_storyteller",
@@ -201,16 +205,22 @@ def scheduled_backup_export(
     include_collection=True,
 ):
     """Celery task for exporting a CSV backup to the backup directory."""
+    from app import backup_status
     from integrations import exports
 
     user_model = get_user_model()
     user = user_model.objects.get(id=user_id)
-    filepath = exports.write_backup(
-        user,
-        media_types=media_types,
-        include_lists=include_lists,
-        include_collection=include_collection,
-    )
+    try:
+        filepath = exports.write_backup(
+            user,
+            media_types=media_types,
+            include_lists=include_lists,
+            include_collection=include_collection,
+        )
+    except Exception as error:
+        backup_status.record_failure(backup_status.CSV_EXPORT, error)
+        raise
+    backup_status.record_success(backup_status.CSV_EXPORT, Path(filepath).name)
     return f"Backup saved to {filepath}"
 
 
@@ -243,6 +253,7 @@ __all__ = [
     "compact_integration_event_receipts",
     "compact_watch_state_changes",
     "deliver_watched_state",
+    "export_simkl_library",
     "export_tmdb_ratings",
     "export_wetrakr_library",
     "fetch_collection_metadata_for_item",

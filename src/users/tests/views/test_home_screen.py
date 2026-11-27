@@ -31,6 +31,7 @@ from app.models import (
     Video,
 )
 from app.services.item_merge import dedupe_cross_provider_items
+from app.tests.card_props import card_models
 from events.models import Event
 from lists import smart_rules
 from lists.models import CustomList
@@ -44,6 +45,21 @@ from users.models import (
     HomeSortChoices,
     MediaSortChoices,
 )
+
+
+def _media_type_chips(response):
+    """Return {type: {style, color}} for the media-type chips on the page.
+
+    The card is React: the chip travels in each card's props, not in markup.
+    """
+    return {
+        model["statusChip"]["type"]: {
+            "style": model["statusChip"]["style"],
+            "color": model["statusChip"]["color"],
+        }
+        for model in card_models(response.content)
+        if model["statusChip"] and model["statusChip"]["kind"] == "media-type"
+    }
 
 
 class HomeScreenViewTests(TestCase):
@@ -306,7 +322,7 @@ class HomeScreenViewTests(TestCase):
         build_home_page_groups(self.user, 14)  # the shell only inlines warm shelves
         response = self.client.get(reverse("home"))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'data-media-type-chip="movie"')
+        self.assertIn("movie", _media_type_chips(response))
 
     def test_all_media_row_supports_every_all_media_sort_and_progress_filter(self):
         cache.clear()
@@ -493,15 +509,14 @@ class HomeScreenViewTests(TestCase):
         build_home_page_groups(self.user, 14)  # the shell only inlines warm shelves
         response = self.client.get(reverse("home"))
 
-        self.assertContains(response, 'data-media-type-chip="anime"')
-        self.assertContains(response, 'data-media-type-chip-style="outline"')
-        self.assertContains(response, "--media-type-chip-color: #123ABC")
+        chips = _media_type_chips(response)
+        self.assertEqual(chips.get("anime"), {"style": "outline", "color": "#123ABC"})
 
         self.user.home_media_type_chips_enabled = False
         self.user.save(update_fields=["home_media_type_chips_enabled"])
         cache.clear()
         response = self.client.get(reverse("home"))
-        self.assertNotContains(response, 'data-media-type-chip="anime"')
+        self.assertNotIn("anime", _media_type_chips(response))
 
     def test_home_screen_get_only_serializes_enabled_media_types(self):
         self._set_enabled_media_types(MediaTypes.TV.value, MediaTypes.MOVIE.value)
@@ -2208,6 +2223,26 @@ class HomeScreenViewTests(TestCase):
         fields = home_screen.serialize_settings_filter_fields(self.user, MediaTypes.VIDEO.value)
         self.assertIn("status", {field["key"] for field in fields})
         self.assertNotIn("provider", {field["key"] for field in fields})
+
+    def test_up_next_hide_caught_up_round_trips(self):
+        self._set_enabled_media_types(MediaTypes.TV.value)
+        response = self.client.get(reverse("home_screen"))
+        sections = json.loads(response.context["home_screen_sections_json"])
+        all_section = next(section for section in sections if section["media_type"] == "all")
+        all_section["rows"].append({"row_type": "up_next", "hide_caught_up": True})
+        self.client.post(reverse("home_screen"), {"home_screen_sections": json.dumps(sections)})
+        row = HomeScreenRow.objects.get(user=self.user, row_type="up_next")
+        self.assertEqual(row.filters, {"hide_caught_up": True})
+        response = self.client.get(reverse("home_screen"))
+        sections = json.loads(response.context["home_screen_sections_json"])
+        saved = next(
+            row
+            for section in sections
+            for row in section["rows"]
+            if row["row_type"] == "up_next"
+        )
+        self.assertIs(saved["hide_caught_up"], True)
+        self.assertNotIn("hide_caught_up", saved["filters"])
 
     def test_home_screen_get_upgrades_legacy_seeded_defaults(self):
         self._set_enabled_media_types(
@@ -4036,10 +4071,9 @@ class HomeScreenCompanionParityTests(TestCase):
         build_home_page_groups(self.user, 14)  # the shell only inlines warm shelves
         response = self.client.get(reverse("home"))
 
-        self.assertContains(response, 'data-media-type-chip="movie"')
-        self.assertContains(response, ">Movie</span>", html=False)
-        self.assertContains(response, 'data-media-type-chip="tv"')
-        self.assertContains(response, ">TV Show</span>", html=False)
+        chips = _media_type_chips(response)
+        self.assertIn("movie", chips)
+        self.assertIn("tv", chips)
 
     def test_all_media_stale_row_shows_media_type_chips(self):
         self.user.home_media_type_chips_enabled = True
@@ -4093,11 +4127,13 @@ class HomeScreenCompanionParityTests(TestCase):
         build_home_page_groups(self.user, 14)  # the shell only inlines warm shelves
         response = self.client.get(reverse("home"))
 
-        self.assertContains(response, 'data-media-type-chip-style="outline"')
-        self.assertContains(response, "--media-type-chip-color: #123ABC")
+        self.assertEqual(
+            _media_type_chips(response)["movie"],
+            {"style": "outline", "color": "#123ABC"},
+        )
 
         self.user.home_media_type_chips_enabled = False
         self.user.save(update_fields=["home_media_type_chips_enabled"])
         cache.clear()
         response = self.client.get(reverse("home"))
-        self.assertNotContains(response, 'data-media-type-chip="movie"')
+        self.assertNotIn("movie", _media_type_chips(response))

@@ -83,7 +83,8 @@ sign in** in Docker Desktop's settings so Floppy is back after a restart.
   floppy.env              this installation's settings
   install.conf            the answers needed to resume
   db/                     the database and the generated secret key
-  backups/                automatic database backups
+  backups/                daily database snapshots and scheduled CSV
+                          exports (see the deployment backup guide)
   logs/                   log files
   redis/                  Redis persistence
   docker-compose.yml      Docker installs only
@@ -212,7 +213,9 @@ Floppy works without them.
 Automatic upgrades, moving an installation between Docker and source,
 PostgreSQL setup, and public HTTPS are all deliberately out of scope. The
 [configuration and deployment reference](deployment.md) covers Compose by
-hand, Unraid, PostgreSQL, and reverse proxies.
+hand, Unraid, PostgreSQL, and reverse proxies. To run Floppy with its own
+PostgreSQL and Valkey in a single container, see
+[Floppy (Bundled)](deployment-bundled.md).
 
 ## If it does not finish
 

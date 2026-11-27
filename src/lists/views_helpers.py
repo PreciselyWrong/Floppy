@@ -6,6 +6,7 @@ pure helpers called by views in views.py (and its submodules).
 """
 
 import logging
+from dataclasses import replace
 
 from django.apps import apps
 from django.conf import settings
@@ -119,9 +120,11 @@ def get_public_list_for_item(list_reference, item):
 
 
 def _get_completed_item_ids(user, item_ids):
-    """Return the subset of item_ids that the user has marked Completed in any media type."""
-    if not item_ids:
-        return set()
+    """Return the subset of item_ids that the user has marked Completed in any media type.
+
+    ``item_ids`` may be a subquery of ids (``values("item_id")``), which keeps
+    the queries the same size however long the list is.
+    """
     completed = set()
     for media_type in MediaTypes.values:
         if media_type == MediaTypes.EPISODE.value:
@@ -139,6 +142,14 @@ def _get_completed_item_ids(user, item_ids):
             .values_list("item_id", flat=True)
             .distinct()
         )
+    from app.library_query.spec import ROUTING_MODEL
+    from app.library_query.trackers import tracker_sources
+
+    source = tracker_sources(user, MediaTypes.MUSIC.value, ROUTING_MODEL, include_albums=True)[0]
+    completed.update(
+        Item.objects.filter(pk__in=item_ids).filter(pk__in=source.item_ids(user, Q(status=Status.COMPLETED.value)))
+        .values_list("pk", flat=True)
+    )
     return completed
 
 
@@ -244,6 +255,24 @@ def _get_list_completed_counts(user, list_ids):
                 status=Status.COMPLETED.value,
             ).values("item_id"),
         )
+    from django.db.models import Exists, OuterRef
+
+    from app.models import PodcastShowTracker
+
+    show_tracker = PodcastShowTracker.objects.filter(
+        user=user,
+        status=Status.COMPLETED.value,
+        show__podcast_uuid=OuterRef("media_id"),
+        show__source=OuterRef("source"),
+    )
+    completed |= Q(item_id__in=Item.objects.filter(
+        media_type=MediaTypes.PODCAST.value,
+    ).filter(Exists(show_tracker)).values("pk"))
+    from app.library_query.spec import ROUTING_MODEL
+    from app.library_query.trackers import tracker_sources
+
+    source = tracker_sources(user, MediaTypes.MUSIC.value, ROUTING_MODEL, include_albums=True)[0]
+    completed |= Q(item_id__in=source.item_ids(user, Q(status=Status.COMPLETED.value)))
     return dict(
         CustomListItem.objects.filter(completed, custom_list_id__in=list_ids)
         .order_by()
@@ -682,6 +711,9 @@ def paginate_list_items(
     page,
     page_size=16,
     media_types=None,
+    initial="",
+    title_user=None,
+    include_alphabet=False,
 ):
     """Order and paginate a list's items with the library-query engine.
 
@@ -693,6 +725,11 @@ def paginate_list_items(
     ``candidates``. Returns ``(items_page, filtered_count)``.
     """
     from app.library_query import LibraryQuery, LibraryQueryExecutor, SortSpec
+    from app.library_query.alphabet import (
+        initial_condition,
+        normalize_initial,
+        query_other_initial,
+    )
     from app.library_query.spec import ROUTING_MODEL
 
     if media_types is None:
@@ -713,6 +750,11 @@ def paginate_list_items(
         provider_region=str(getattr(media_user, "watch_provider_region", "") or ""),
         pinned_providers=tuple(getattr(media_user, "pinned_watch_providers", None) or ()),
     )
+    other_initial = query_other_initial(media_user, query, display_user=title_user) if include_alphabet else None
+    if normalize_initial(initial):
+        query = replace(query, within=Item.objects.filter(pk__in=candidates).filter(
+            initial_condition(initial, title_user or media_user)
+        ).values("pk"))
     executor = LibraryQueryExecutor(media_user, query)
     total = executor.count()
     items_page = Paginator(range(total), page_size).get_page(page)
@@ -728,6 +770,7 @@ def paginate_list_items(
     for item in items:
         item.list_date_added, item.list_rank = added.get(item.pk, (None, None))
     items_page.object_list = items
+    items_page.alphabet_other_initial = other_initial
     _attach_media_with_aggregation(items_page, media_user)
     return items_page, total
 
@@ -826,6 +869,12 @@ def _attach_media_with_aggregation(item_list, media_user):
                 media_manager._aggregate_item_data(display_media, entries)
             media_by_item_id[item_id] = display_media
 
+    from app.services.podcast_list_tracking import podcast_show_trackers_for_items
+
+    media_by_item_id.update(podcast_show_trackers_for_items(media_user, item_list))
+    from app.services.music import album_trackers_for_list_items
+
+    media_by_item_id.update(album_trackers_for_list_items(media_user, item_list))
     for item in item_list:
         item.media = media_by_item_id.get(item.id)
     from app.media_list_filters import attach_card_collection_platforms

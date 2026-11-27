@@ -16,7 +16,7 @@ from app.providers import tvmaze
 from app.providers.services import ProviderAPIError
 from app.services.completion import select_preferred_activity_entry
 from integrations import episode_remap
-from integrations.matching import split_title_year, title_matches
+from integrations.matching import split_title_country, split_title_year, title_matches
 from integrations.webhooks import anime_mappings, write_policy
 
 logger = logging.getLogger(__name__)
@@ -62,7 +62,8 @@ class BaseWebhookProcessor:
         "Movie": MediaTypes.MOVIE.value,
     }
     # True when an episode payload's TVDB/IMDb ids name the episode itself
-    # (Jellyfin, Emby). See `_find_tv_media_id(episode_ids=...)`.
+    # (Jellyfin, Emby). See `_find_tv_media_id(episode_ids=...)`. A processor
+    # that only knows this per payload sets ``ids["tvdb_is_episode"]`` instead.
     TV_IDS_ARE_EPISODE_LEVEL = False
 
     # Structured result of this run, logged by the worker so a delayed event
@@ -77,6 +78,25 @@ class BaseWebhookProcessor:
     def _set_outcome(self, outcome):
         """Record this run's structured outcome for the worker's log line."""
         self.outcome = outcome
+
+    def _event_now(self):
+        """Return when this event happened, to the minute, for a new play.
+
+        Inside the worker that is the HTTP receipt time, not the processing
+        time: a redelivered or backlogged event runs late, and dating its play
+        by the clock would put it outside the duplicate-play window of the
+        original and save a second play (see webhook-delivery.md,
+        "Redelivery"). Outside the worker there is no receipt time.
+        """
+        event_ts = getattr(self, "_event_ts", None)
+        if event_ts is not None:
+            try:
+                moment = datetime.fromtimestamp(event_ts, tz=UTC)
+            except (OverflowError, OSError, TypeError, ValueError):
+                moment = None
+            if moment is not None:
+                return moment.replace(second=0, microsecond=0)
+        return timezone.now().replace(second=0, microsecond=0)
 
     def _get_played_at(self, payload):
         """Extract played-at timestamp if provided by the payload."""
@@ -454,6 +474,7 @@ class BaseWebhookProcessor:
         elif (
             ids.get("tvdb_id")
             and not self.TV_IDS_ARE_EPISODE_LEVEL
+            and not ids.get("tvdb_is_episode")
             and not self._extract_payload_tmdb_id(payload)
             and str(tv_metadata.get("tvdb_id") or "") != str(ids["tvdb_id"])
         ):
@@ -1072,7 +1093,12 @@ class BaseWebhookProcessor:
     def _remember_tvdb_override(self, media_id, ids):
         """Persist a preferred TVDB ID for a resolved TMDB show when available."""
         tvdb_id = ids.get("tvdb_id")
-        if not media_id or not tvdb_id or self.TV_IDS_ARE_EPISODE_LEVEL:
+        if (
+            not media_id
+            or not tvdb_id
+            or self.TV_IDS_ARE_EPISODE_LEVEL
+            or ids.get("tvdb_is_episode")
+        ):
             return
 
         app.providers.tmdb.set_tvdb_id_override(media_id, tvdb_id)
@@ -1306,6 +1332,7 @@ class BaseWebhookProcessor:
         episode_ids=False,
         user=None,
         raise_transient=False,
+        show_ids_only=False,
     ):
         """Find TV media ID from external IDs, with optional title search fallback.
 
@@ -1327,11 +1354,13 @@ class BaseWebhookProcessor:
                 so a tracking caller retries instead of dropping the event.
                 Live-playback helpers leave this off so a UI lookup cannot
                 block the scrobble itself.
+            show_ids_only: External IDs identify shows, never episodes.
 
         Returns:
             tuple: (media_id, season_number, episode_number)
         """
         ids = dict(ids)
+        episode_ids = episode_ids or bool(ids.get("tvdb_is_episode"))
         if ids.get("tvmaze_id") and not (
             ids.get("tvdb_id") or ids.get("imdb_id") or ids.get("tmdb_id")
         ):
@@ -1360,14 +1389,14 @@ class BaseWebhookProcessor:
                 )
                 return local_media_id, None, None
 
-        # Prioritize TVDB/IMDB — TMDB find API resolves episode-level IDs to show IDs
+        # Try external IDs in order, respecting whether they identify a show or episode.
         for ext_id, ext_type in [
             (ids["tvdb_id"], "tvdb_id"),
             (ids["imdb_id"], "imdb_id"),
         ]:
             if ext_id:
                 response = app.providers.tmdb.find(ext_id, ext_type)
-                if response.get("tv_episode_results"):
+                if not show_ids_only and response.get("tv_episode_results"):
                     result = response["tv_episode_results"][0]
                     return (
                         result.get("show_id"),
@@ -1384,7 +1413,7 @@ class BaseWebhookProcessor:
         # TMDB's find endpoint does not resolve every TVDB episode, but TVDB
         # can map that ID to its series and the series' TMDB ID directly.
         tvdb_episode_id = ids.get("tvdb_id")
-        if tvdb_episode_id and app.providers.tvdb.enabled():
+        if not show_ids_only and tvdb_episode_id and app.providers.tvdb.enabled():
             try:
                 tvdb_episode = app.providers.tvdb.episode_by_id(tvdb_episode_id)
                 if tvdb_episode:
@@ -1458,13 +1487,16 @@ class BaseWebhookProcessor:
 
         This is the one title-search path for TV webhooks. ``year`` is the
         show's first-air year; a trailing "(YYYY)" in the title supplies it
-        when absent, and the provider is searched with the bare title. When
+        when absent, and a trailing country qualifier such as "(US)" keeps
+        only shows from that origin country. The provider is searched with
+        the bare title. When
         several shows share the title, the played season breaks the tie: a
         show that has no such season cannot be the one being watched. A miss
         or a remaining tie is remembered so the caller can queue the event
         for review instead of dropping it silently (issue #1279).
         """
         title, title_year = split_title_year(series_title)
+        title, country = split_title_country(title)
         if not title:
             return None
         search_results = app.providers.tmdb.search(
@@ -1472,14 +1504,21 @@ class BaseWebhookProcessor:
             title,
             page=1,
         )
+        matches = title_matches(
+            (search_results or {}).get("results") or [],
+            title,
+            year=year or title_year,
+        )
+        if country:
+            # A show with no listed origin country stays a candidate.
+            matches = [
+                result
+                for result in matches
+                if not result.get("origin_country")
+                or country in result["origin_country"]
+            ]
         candidate_ids = [
-            str(result["media_id"])
-            for result in title_matches(
-                (search_results or {}).get("results") or [],
-                title,
-                year=year or title_year,
-            )
-            if result.get("media_id")
+            str(result["media_id"]) for result in matches if result.get("media_id")
         ]
         if (
             len(candidate_ids) > 1
@@ -1632,10 +1671,7 @@ class BaseWebhookProcessor:
         movie_played = self._is_played(payload)
 
         progress = 1 if movie_played else 0
-        now = self._get_played_at(payload) or timezone.now().replace(
-            second=0,
-            microsecond=0,
-        )
+        now = self._get_played_at(payload) or self._event_now()
 
         # Play never writes, so the row is created at stop/scrobble. Now Playing
         # saw the play start; use that as the start date (#1482).
@@ -1647,6 +1683,25 @@ class BaseWebhookProcessor:
         )
         if started_at is None or started_at > now:
             started_at = None
+
+        # Kodi and generic scrobbles can describe one player session. A
+        # non-completing stop delivered after its completed event is not a
+        # second viewing and must not open another In Progress row.
+        same_session = (
+            started_at is not None
+            and self.SOURCE_LABEL in {"kodi", "scrobble"}
+        )
+        if same_session and not movie_played and movie_instances.filter(
+            start_date=started_at,
+            status=Status.COMPLETED.value,
+            end_date__isnull=False,
+            entry_source__in=("kodi", "scrobble"),
+        ).exists():
+            logger.info(
+                "Ignoring unfinished movie stop after same-session completion: %s",
+                movie_item,
+            )
+            return movie_item
 
         if current_instance and current_instance.status != Status.COMPLETED.value:
             current_instance.progress = progress
@@ -1699,6 +1754,7 @@ class BaseWebhookProcessor:
                     now,
                     movie_item,
                 )
+                live_playback.close_resume_point_without_play(user.id, movie_item.id)
             else:
                 app.models.Movie.objects.create(
                     item=movie_item,
@@ -1718,9 +1774,70 @@ class BaseWebhookProcessor:
                     else Status.IN_PROGRESS.value,
                 )
 
+        if same_session:
+            self._reconcile_kodi_scrobble_movie_session(user, movie_item, started_at)
+
         # Queue collection metadata update if supported
         self._queue_collection_metadata_update(payload, user, movie_item)
         return movie_item
+
+    def _reconcile_kodi_scrobble_movie_session(self, user, item, started_at):
+        """Collapse a competing unfinished write for the same player session.
+
+        A generic stop and a Kodi end can race. A timestamp-based completed
+        play check cannot dedupe the unfinished row, and their initial reads
+        can both predate either write. Only merge rows sharing the exact
+        session start; a later rewatch has a different start.
+        """
+        rows = app.models.Movie.objects.filter(
+            user=user,
+            item=item,
+            start_date=started_at,
+            entry_source__in=("kodi", "scrobble"),
+        )
+        completed = (
+            rows.filter(status=Status.COMPLETED.value, end_date__isnull=False)
+            .order_by("-end_date", "-pk")
+            .first()
+        )
+        if completed is None:
+            return
+
+        for pending in rows.filter(
+            status=Status.IN_PROGRESS.value,
+            end_date__isnull=True,
+        ):
+            if (
+                completed.score is not None
+                and pending.score is not None
+                and completed.score != pending.score
+            ) or (
+                completed.notes
+                and pending.notes
+                and completed.notes != pending.notes
+            ):
+                logger.warning(
+                    "Retaining conflicting same-session movie rows: %s and %s",
+                    completed.pk,
+                    pending.pk,
+                )
+                continue
+
+            updates = []
+            if completed.score is None and pending.score is not None:
+                completed.score = pending.score
+                updates.append("score")
+            if not completed.notes and pending.notes:
+                completed.notes = pending.notes
+                updates.append("notes")
+            if updates:
+                completed.save(update_fields=updates)
+            pending.delete()
+            logger.info(
+                "Reconciled same-session Kodi/scrobble movie rows: kept=%s removed=%s",
+                completed.pk,
+                pending.pk,
+            )
 
     def _queue_collection_metadata_update_for_tv(self, payload, user, tv_item):
         """Queue collection metadata update for TV show (not episode-specific)."""
@@ -2049,9 +2166,7 @@ class BaseWebhookProcessor:
                 user,
                 targets,
                 watched_at=(
-                    self._get_played_at(payload) or timezone.now().replace(
-                        second=0, microsecond=0,
-                    )
+                    self._get_played_at(payload) or self._event_now()
                 ) if self._is_played(payload) else None,
                 unplayed=self._is_unplayed(payload),
             )
@@ -2548,10 +2663,7 @@ class BaseWebhookProcessor:
         )
 
         if self._is_played(payload):
-            now = self._get_played_at(payload) or timezone.now().replace(
-                second=0,
-                microsecond=0,
-            )
+            now = self._get_played_at(payload) or self._event_now()
             # Check for duplicate episode records: webhooks are sometimes
             # triggered multiple times (#689), and the same play may already
             # have been recorded by a Trakt or Plex history import (#642).
@@ -2576,6 +2688,7 @@ class BaseWebhookProcessor:
                     season_number,
                     episode_number,
                 )
+                live_playback.close_resume_point_without_play(user.id, episode_item.id)
 
             if should_create:
                 # A real new play starts a planning show/season and reopens one
@@ -2737,7 +2850,7 @@ class BaseWebhookProcessor:
                 return True
             episode_number = max(episode_number, current_instance.progress or 0)
 
-        now = timezone.now().replace(second=0, microsecond=0)
+        now = self._event_now()
         is_completed = episode_number == anime_metadata["max_progress"]
         status = Status.COMPLETED.value if is_completed else Status.IN_PROGRESS.value
 

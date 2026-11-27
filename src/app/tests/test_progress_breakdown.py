@@ -16,7 +16,6 @@ from app.services.progress_breakdown import (
     UPCOMING,
     WATCHED,
     build_progress_breakdown,
-    format_minutes,
 )
 
 PAST = "2020-01-01"
@@ -420,12 +419,6 @@ class BuildProgressBreakdownTests(BreakdownTestCase):
         with self.assertRaises(ValueError):
             build_progress_breakdown()
 
-    def test_format_minutes(self):
-        """Minutes read as hours and minutes."""
-        self.assertEqual(format_minutes(40), "40m")
-        self.assertEqual(format_minutes(60), "1h 0m")
-        self.assertEqual(format_minutes(125), "2h 5m")
-
 
 class CaughtUpTests(BreakdownTestCase):
     """Caught Up is a display label: every aired episode watched, more to come (R5)."""
@@ -566,6 +559,18 @@ class ProgressBreakdownViewTests(BreakdownTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "1/2")
 
+    def test_breakdown_exposes_native_presentation(self):
+        """The shared presentation receives the same totals and episode states."""
+        response = self.get(reverse("tv_progress_breakdown", args=[self.tv.id]))
+
+        self.assertContains(response, "data-progress-breakdown-root")
+        props = response.context["props"]
+        self.assertEqual(props["model"]["summary"]["watched"], 1)
+        self.assertEqual(props["model"]["summary"]["total"], 2)
+        self.assertEqual(props["model"]["seasons"][0]["number"], 1)
+        self.assertEqual(props["model"]["seasons"][0]["episodes"][0]["state"], "watched")
+        self.assertEqual(props["model"]["seasons"][0]["episodes"][1]["state"], "unwatched")
+
     def test_modal_glows_only_for_an_open_rewatch(self):
         """The rewatch line and glow appear while a pass is open, and vanish after."""
         url = reverse("tv_progress_breakdown", args=[self.tv.id])
@@ -631,6 +636,33 @@ class ProgressBreakdownViewTests(BreakdownTestCase):
             )
 
             self.assertIn(f'hx-get="{reverse(url_name, args=[instance.id])}"', html)
+
+    def test_progress_card_exposes_the_shared_presentation_contract(self):
+        """The card carries the shared model while the Alpine card stays as fallback."""
+        self.watch(self.season_one, 2)
+        self.season_one.max_progress = 2
+        html = render_to_string(
+            "app/components/detail_progress_card_slot.html",
+            {
+                "media": self.season_one.item,
+                "media_type": "season",
+                "current_instance": self.season_one,
+                "public_view": False,
+            },
+        )
+
+        self.assertIn("data-progress-detail-root", html)
+        self.assertIn("data-progress-detail-fallback", html)
+        script = html.split('type="application/json">', 1)[1].split("</script>", 1)[0]
+        props = json.loads(script)
+        self.assertEqual(
+            props["control"]["openUrl"],
+            reverse("season_progress_breakdown", args=[self.season_one.id]),
+        )
+        self.assertEqual(props["control"]["cancelUrl"], reverse("cancel_progress_rewatch"))
+        self.assertEqual(props["control"]["mediaType"], "season")
+        self.assertEqual(props["control"]["tvId"], self.tv.id)
+        self.assertIsNone(props["card"]["rewatch"])
 
     def test_progress_card_shows_completion_and_the_rewatch_subtitle(self):
         """The card reads watched-once; an open pass adds a subtitle and glow."""

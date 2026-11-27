@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% load i18n %}
+{% load ui_tags %}
 
 {% load app_tags %}
 {% load user_tags %}
@@ -200,7 +201,7 @@
         <div class="order-2 mt-0 mb-5 flex w-full items-center justify-between gap-0.5 sm:order-1 sm:mt-4 sm:flex-wrap sm:justify-start sm:gap-2">
           {# TMDB provider score chip #}
           {% if episode_metadata.score_count %}
-            <div class="inline-flex h-[1.875rem] shrink-0 items-center gap-0.5 rounded-full border border-cyan-400/18 bg-cyan-500/[0.07] pl-0 pr-1.5 text-[12px] text-white shadow-sm sm:h-8 sm:gap-2 sm:pr-3 sm:text-sm">
+            <{% if tmdb_episode_url %}a href="{{ tmdb_episode_url }}" target="_blank" rel="noopener noreferrer" aria-label="{% translate 'Open TMDB episode page' %}"{% else %}div{% endif %} class="inline-flex h-[1.875rem] shrink-0 items-center gap-0.5 rounded-full border border-cyan-400/18 bg-cyan-500/[0.07] pl-0 pr-1.5 text-[12px] text-white shadow-sm sm:h-8 sm:gap-2 sm:pr-3 sm:text-sm">
               <span class="sr-only">{% translate "TMDB score" %}</span>
               <span class="-my-px -ml-px flex h-[1.875rem] w-[1.875rem] shrink-0 items-center justify-center rounded-full border border-cyan-400/28 bg-cyan-500/14 sm:h-8 sm:w-8">
                 <img src="{% static 'img/tmdb-logo.png' %}" alt="" aria-hidden="true" class="h-3 w-3 object-contain sm:h-3.5 sm:w-3.5">
@@ -212,11 +213,11 @@
               {% endif %}
               <span class="text-[12px] text-[var(--color-text-muted)] sm:text-sm">|</span>
               <span class="text-[12px] text-[var(--color-text-secondary)] sm:text-sm">{% blocktranslate trimmed with value_1=episode_metadata.score_count|intcomma count count=episode_metadata.score_count|safe_count %}{{ value_1 }} vote{% plural %}{{ value_1 }} votes{% endblocktranslate %}</span>
-            </div>
+            </{% if tmdb_episode_url %}a{% else %}div{% endif %}>
           {% endif %}
           {# IMDb rating chip #}
           {% if imdb_score %}
-            <div class="inline-flex h-[1.875rem] shrink-0 items-center gap-0.5 rounded-full border border-amber-400/18 bg-amber-500/[0.07] pl-0 pr-1.5 text-[12px] text-white shadow-sm sm:h-8 sm:gap-2 sm:pr-3 sm:text-sm">
+            <{% if imdb_episode_url %}a href="{{ imdb_episode_url }}" target="_blank" rel="noopener noreferrer" aria-label="{% translate 'Open IMDb episode page' %}"{% else %}div{% endif %} class="inline-flex h-[1.875rem] shrink-0 items-center gap-0.5 rounded-full border border-amber-400/18 bg-amber-500/[0.07] pl-0 pr-1.5 text-[12px] text-white shadow-sm sm:h-8 sm:gap-2 sm:pr-3 sm:text-sm">
               <span class="sr-only">{% translate "IMDb score" %}</span>
               <span class="-my-px -ml-px flex h-[1.875rem] w-[1.875rem] shrink-0 items-center justify-center rounded-full border border-amber-400/28 bg-amber-500/14 sm:h-8 sm:w-8">
                 <img src="{% static 'img/imdb-logo.png' %}" alt="" aria-hidden="true" class="h-3.5 w-3.5 object-contain sm:h-4 sm:w-4">
@@ -228,7 +229,7 @@
               {% endif %}
               <span class="text-[12px] text-[var(--color-text-muted)] sm:text-sm">|</span>
               <span class="text-[12px] text-[var(--color-text-secondary)] sm:text-sm">{% blocktranslate trimmed with value_1=imdb_score.rating_count|intcomma count count=imdb_score.rating_count %}{{ value_1 }} rating{% plural %}{{ value_1 }} ratings{% endblocktranslate %}</span>
-            </div>
+            </{% if imdb_episode_url %}a{% else %}div{% endif %}>
           {% endif %}
           {# User episode rating chip — always-present slot so it can be OOB-swapped into place on first watch without a page refresh. #}
           {% if not public_view and episode %}
@@ -286,25 +287,12 @@
               </div>
 
               {% if episode.item or season_metadata %}
-                <div x-data="{ listsOpen: false }" class="flex-1 sm:flex-none">
+                <div class="flex-1 sm:flex-none">
                   <button class="inline-flex h-11 w-full items-center justify-center rounded-xl border border-[var(--color-surface-border)] bg-[var(--color-surface)] text-[var(--color-text)] shadow-sm transition-colors duration-200 hover:bg-[var(--color-surface-muted)] cursor-pointer sm:size-11 sm:w-11"
                           title="{% translate "Add to custom lists" %}"
-                          hx-get="{% if episode.item %}{% media_view_url 'lists_modal' episode.item %}{% else %}{% media_view_url 'lists_modal' episode %}{% endif %}"
-                          hx-vals='{"return_url": "{{ detail_return_url|urlencode }}"}'
-                          hx-target="#{% if episode.item %}{% component_id 'lists' episode.item %}{% else %}{% component_id 'lists' episode %}{% endif %}"
-                          hx-trigger="click once"
-                          @click="listsOpen = true">
+                          {% if episode.item %}{% lists_modal_click episode.item detail_return_url %}{% else %}{% lists_modal_click episode detail_return_url %}{% endif %}>
                     {% include "app/icons/list-add.svg" with classes="w-4 h-4" %}
                   </button>
-                  <div x-show="listsOpen"
-                  @mousedown.self="listsOpen = false"
-                       x-cloak
-                       @keydown.escape.window="listsOpen = false"
-                       class="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-                    <div class="w-96 max-h-[90dvh] px-4 md:px-0 relative z-60">
-                      <div id="{% if episode.item %}{% component_id 'lists' episode.item %}{% else %}{% component_id 'lists' episode %}{% endif %}"></div>
-                    </div>
-                  </div>
                 </div>
               {% endif %}
 
@@ -382,8 +370,7 @@
     <div class="bg-[var(--color-surface)] p-4 rounded-lg text-center md:text-start mb-8">
       <div class="flex flex-wrap gap-2 justify-center md:justify-start">
         {% for genre in season_metadata.genres %}
-          <a href="{{ genre_list_url }}?genre={{ genre|urlencode }}"
-             class="inline-flex h-6 items-center rounded-full border border-[var(--color-genre-badge-border)] bg-[var(--color-genre-badge-bg)] px-2.5 text-xs font-medium text-[var(--color-genre-badge-text)] hover:bg-[var(--color-genre-badge-hover-bg)] transition-colors duration-200">{% translate genre %}</a>
+          {% translate genre as genre_label %}{% with genre_q=genre|urlencode %}{% badge genre_label "tag" "genre" href=genre_list_url|add:"?genre="|add:genre_q %}{% endwith %}
         {% endfor %}
       </div>
     </div>
@@ -395,19 +382,26 @@
   </div>
 {% endif %}
 
+{# Episode credits use the same shared people rails as media details. #}
 {% if cast_row.total %}
-  <section class="mb-8" {% detail_section_attrs user "episode" "content" "cast" %}>
-    {% include "app/components/_scrollable_row.html" with row=cast_row grid_template="app/components/detail_cast_grid.html" collapse_key="detail-episode-cast-open" %}
+  <section class="mb-3" {% detail_section_attrs user "episode" "content" "cast" %}>
+    {% people_cast row=cast_row source=source collapse_key="detail-cast-open" %}
+      {% include "app/components/_scrollable_row.html" with row=cast_row grid_template="app/components/detail_cast_grid.html" collapse_key="detail-cast-open" rails_mount=True %}
+    {% endpeople_cast %}
   </section>
 {% endif %}
 {% if guest_row.total %}
-  <section class="mb-8" {% detail_section_attrs user "episode" "content" "cast" %}>
-    {% include "app/components/_scrollable_row.html" with row=guest_row grid_template="app/components/detail_cast_grid.html" collapse_key="detail-episode-guest-open" %}
+  <section class="mb-3" {% detail_section_attrs user "episode" "content" "cast" %}>
+    {% people_cast row=guest_row source=source collapse_key="detail-guest-open" %}
+      {% include "app/components/_scrollable_row.html" with row=guest_row grid_template="app/components/detail_cast_grid.html" collapse_key="detail-guest-open" rails_mount=True %}
+    {% endpeople_cast %}
   </section>
 {% endif %}
 {% if crew_row.total %}
-  <section class="mb-8" {% detail_section_attrs user "episode" "content" "crew" %}>
-    {% include "app/components/_scrollable_row.html" with row=crew_row grid_template="app/components/detail_cast_grid.html" collapse_key="detail-episode-crew-open" %}
+  <section class="mb-3" {% detail_section_attrs user "episode" "content" "crew" %}>
+    {% people_cast row=crew_row source=source collapse_key="detail-crew-open" %}
+      {% include "app/components/_scrollable_row.html" with row=crew_row grid_template="app/components/detail_cast_grid.html" collapse_key="detail-crew-open" rails_mount=True %}
+    {% endpeople_cast %}
   </section>
 {% endif %}
 {% if public_reviews_preview_url %}

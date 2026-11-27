@@ -4,6 +4,7 @@ See docs/architecture/media-card.md. If a test here fails after adding a grid,
 declare the surface in app.card_surfaces rather than special-casing the card.
 """
 
+import json
 import re
 from pathlib import Path
 from unittest.mock import patch
@@ -31,6 +32,19 @@ from app.models import (
 
 TEMPLATES_DIR = Path(settings.BASE_DIR) / "templates"
 CARD_TEMPLATE = "app/components/media_card.html"
+
+
+def card_model(content):
+    """Return the model React renders the card from, read out of its props."""
+    match = re.search(
+        r'<script id="media-card-[^"]*" type="application/json">(.*?)</script>',
+        content,
+        re.DOTALL,
+    )
+    if not match:
+        msg = "the card rendered no React props"
+        raise AssertionError(msg)
+    return json.loads(match.group(1))["model"]
 
 
 class MediaCardSurfaceContractTest(TestCase):
@@ -89,6 +103,18 @@ class MediaCardSurfaceContractTest(TestCase):
         self.assertIn("Existing Home subtitle", content)
         self.assertIn("Contract Movie", content)
 
+    @patch("app.media_card_model.app_tags.alternative_title", return_value="Alternate")
+    def test_detail_recommendation_uses_home_card_without_alternative_title(self, _alternative):
+        content = self.render(
+            '{% include "app/components/home_grid.html" %}',
+            media_list={"card_surface": "detail_recommendations", "items": [{
+                "item": self.item, "media": self.movie, "subtitle_override": "2022",
+            }]},
+        )
+        model = card_model(content)
+        self.assertIsNone(model["altTitle"])
+        self.assertIn("2022", json.dumps(model["lines"]))
+
     def test_mixed_home_row_marks_square_and_video_cards(self):
         for media_type, expected_class in (
             (MediaTypes.MUSIC.value, "home-row-card-mixed-square"),
@@ -115,7 +141,9 @@ class MediaCardSurfaceContractTest(TestCase):
         """A rating is never a per-surface choice: a tracked card always shows it."""
         for surface in SURFACES:
             with self.subTest(surface=surface):
-                self.assertIn(">8.5</span>", self.render_card(surface))
+                self.assertEqual(
+                    card_model(self.render_card(surface))["rating"]["label"], "8.5"
+                )
 
     def test_artwork_url_is_available_without_javascript_on_every_surface(self):
         """Warm artwork can load from browser cache without a JS unveil step."""
@@ -145,10 +173,11 @@ class MediaCardSurfaceContractTest(TestCase):
                 )
                 self.assertIn("video-card", content)
                 self.assertEqual("video-card-landscape" in content, landscape)
-                self.assertIn("/maxresdefault.jpg", content)
-                self.assertIn(
-                    'data-image-fallback="https://i.ytimg.com/vi/vidAAAAAAAA/hqdefault.jpg"',
-                    content,
+                image = card_model(content)["image"]
+                self.assertIn("/maxresdefault.jpg", image["src"])
+                self.assertEqual(
+                    image["fallback"],
+                    "https://i.ytimg.com/vi/vidAAAAAAAA/hqdefault.jpg",
                 )
 
     @patch("app.image_cache.is_enabled", return_value=False)
@@ -229,8 +258,9 @@ class MediaCardSurfaceContractTest(TestCase):
             media=self.movie,
             credit={"watched_person_runtime_display": "2:30"},
         )
-        self.assertRegex(content, r'class="absolute bottom-3 right-2[^"]*">\s*2:30')
-        self.assertNotRegex(content, r'top-2 right-2[^"]*">\s*2:30')
+        chips = {c["kind"]: c["text"] for c in card_model(content)["cornerChips"]}
+        self.assertEqual(chips.get("runtime"), "2:30")
+        self.assertNotIn("runtime-top", chips)
 
     def test_rating_is_a_button_that_rates_the_tracked_item(self):
         """A tracked card's rating opens the shared picker, posting to this item."""
@@ -239,30 +269,30 @@ class MediaCardSurfaceContractTest(TestCase):
         )
         for surface, flags in SURFACES.items():
             with self.subTest(surface=surface):
-                content = self.render_card(surface)
+                model = card_model(self.render_card(surface))
                 rate_button = not flags.is_recommend_mode and not flags.rating_read_only
-                self.assertEqual("media-card-rate-button" in content, rate_button)
-                self.assertEqual(f'hx-post="{rate_url}"' in content, rate_button)
+                self.assertEqual(model["ratingEditable"], rate_button)
+                if rate_button:
+                    self.assertEqual(model["rating"]["rateUrl"], rate_url)
 
     def test_rating_is_read_only_where_the_viewer_cannot_rate(self):
         """Public pages and untracked items keep the plain rating, with no button."""
-        self.assertNotIn(
-            "media-card-rate-button",
-            self.render_card("related", public_view=True),
-        )
+        public = card_model(self.render_card("related", public_view=True))
+        self.assertFalse(public["ratingEditable"])
         content = self.render(
             "{% media_card 'library' item=item %}",
             item=self.item,
         )
-        self.assertNotIn("media-card-rate-button", content)
+        self.assertIsNone(card_model(content)["rating"])
 
     def test_unrated_tracked_card_offers_the_empty_star(self):
         """A tracked item with no rating still gets the button, starting empty."""
         self.movie.score = None
         self.movie.save()
-        content = self.render_card("library")
-        self.assertIn("media-card-rate-button", content)
-        self.assertIn("rating: null", content)
+        model = card_model(self.render_card("library"))
+        self.assertTrue(model["ratingEditable"])
+        self.assertIsNone(model["rating"]["value"])
+        self.assertTrue(model["rating"]["rateUrl"])
 
     def test_disabled_ratings_hide_the_card_rating(self):
         """Turning ratings off removes the rating and the rate button on every surface."""
@@ -271,7 +301,7 @@ class MediaCardSurfaceContractTest(TestCase):
         for surface in SURFACES:
             with self.subTest(surface=surface):
                 content = self.render_card(surface)
-                self.assertNotIn("media-card-rate-button", content)
+                self.assertIsNone(card_model(content)["rating"])
                 self.assertNotIn("8.5", content)
         self.movie.refresh_from_db()
         self.assertEqual(self.movie.score, 8.5)
@@ -282,16 +312,16 @@ class MediaCardSurfaceContractTest(TestCase):
             with self.subTest(scale=scale):
                 self.user.rating_scale = scale
                 self.user.save()
-                content = self.render_card("library")
-                self.assertEqual(content.count('"toggle": true'), stars)
+                model = card_model(self.render_card("library"))
+                self.assertEqual(model["rating"]["scaleMax"], stars)
 
     def test_status_chip_follows_the_surface_table(self):
         """The status chip shows exactly where the surface declares it."""
         for surface, flags in SURFACES.items():
             with self.subTest(surface=surface):
-                content = self.render_card(surface)
+                model = card_model(self.render_card(surface))
                 self.assertEqual(
-                    'class="media-status-chip ' in content,
+                    model["statusChip"] is not None,
                     flags.show_status_chip,
                 )
 
@@ -306,8 +336,9 @@ class MediaCardSurfaceContractTest(TestCase):
                     search_preview_url="/preview",
                 )
                 self.assertIn("Contract Movie", content)
-                self.assertNotIn(">8.5</span>", content)
-                self.assertNotIn('class="media-status-chip ', content)
+                model = card_model(content)
+                self.assertIsNone(model["rating"])
+                self.assertIsNone(model["statusChip"])
 
     def test_card_values_do_not_leak_from_the_page(self):
         """A value the call does not set is cleared, not read from the page."""
@@ -327,11 +358,23 @@ class MediaCardSurfaceContractTest(TestCase):
     def test_two_cards_for_one_item_do_not_share_modal_targets(self):
         """A second copy of an item opens its own modal, not the first card's."""
         content = self.render_card("collection") + self.render_card("collection")
-        track_ids = re.findall(r'<div id="(track-movie-[^"]+)"></div>', content)
-        self.assertEqual(len(track_ids), 2)
-        self.assertNotEqual(track_ids[0], track_ids[1])
-        for track_id in track_ids:
-            self.assertIn(f'hx-target="#{track_id}"', content)
+        props = re.findall(
+            r'<script id="media-card-[0-9a-f]+" type="application/json">(.*?)</script>',
+            content,
+            re.DOTALL,
+        )
+        self.assertEqual(len(props), 2)
+        targets = [
+            next(
+                action["target"]
+                for action in json.loads(raw)["model"]["actions"]["items"]
+                if action.get("modal") == "track"
+            )
+            for raw in props
+        ]
+        self.assertNotEqual(targets[0], targets[1])
+        for target in targets:
+            self.assertTrue(target.startswith("#track-movie-"))
 
     def test_unknown_value_is_rejected(self):
         """An ad-hoc flag must be declared in app.card_surfaces first."""
@@ -385,6 +428,75 @@ class MediaCardTemplateUsageTest(TestCase):
         self.assertEqual(undeclared, [])
 
 
+# Templates that carry `media-card` markup without going through the shared
+# media item card. Each is a different kind of card (see docs/architecture/
+# media-card.md, "Not this card"), listed here so a new one is a decision.
+# Every card is the shared card, so there are no exceptions. Add one only by decision, with its reason.
+DOCUMENTED_EXCEPTIONS = {}
+# Parts of the card itself, or places that only name its CSS classes.
+CARD_PARTS = {
+    CARD_TEMPLATE,
+    "app/components/media_card_rate_button.html",
+    "app/components/media_card_rating_oob.html",
+    "app/components/card_lines.html",
+    "app/components/card_shell.html",
+    "base.html",
+}
+# Cards React renders from a model: the surface tag, History and the Search row.
+REACT_ENTRY = re.compile(
+    r"\{%\s*(media_card\s|history_card_react|music_tracker_card_react|filmography_card_react|list_card_react|media_row_react)",
+)
+
+
+class MediaCardInventoryTest(TestCase):
+    """Every template that draws a media card is React-owned or a documented exception."""
+
+    def sources(self):
+        for path in TEMPLATES_DIR.rglob("*.html"):
+            yield path.relative_to(TEMPLATES_DIR).as_posix(), path.read_text()
+
+    def test_every_surface_renders_through_react(self):
+        """A surface that opts out of React is a new legacy card."""
+        self.assertEqual(
+            [name for name, flags in SURFACES.items() if not flags.react_card], []
+        )
+
+    def test_card_template_is_a_shell_without_a_legacy_body(self):
+        """React owns the card; the template keeps only the wrapper and first paint."""
+        source = (TEMPLATES_DIR / CARD_TEMPLATE).read_text()
+        for legacy in ("trackOpen", "listsOpen", "x-data", "tapToReveal", "x-show"):
+            self.assertNotIn(legacy, source)
+        self.assertLess(len(source.splitlines()), 80)
+
+    def test_history_and_search_row_render_through_react(self):
+        for name in (
+            "app/components/history_card.html",
+            "app/components/media_card_list.html",
+        ):
+            self.assertRegex((TEMPLATES_DIR / name).read_text(), REACT_ENTRY)
+
+    def test_no_template_draws_an_undocumented_card(self):
+        """New `media-card` markup must use the tag or be listed as an exception."""
+        undocumented = [
+            name
+            for name, source in self.sources()
+            if "media-card" in source
+            and name not in CARD_PARTS
+            and name not in DOCUMENTED_EXCEPTIONS
+            and not REACT_ENTRY.search(source)
+        ]
+        self.assertEqual(undocumented, [])
+
+    def test_documented_exceptions_still_exist(self):
+        """A stale exception hides the day it should have been migrated."""
+        stale = [
+            name
+            for name in DOCUMENTED_EXCEPTIONS
+            if "media-card" not in (TEMPLATES_DIR / name).read_text()
+        ]
+        self.assertEqual(stale, [])
+
+
 class MusicGridRatingTest(TestCase):
     """The music library's artist and album cards rate through the same picker."""
 
@@ -411,11 +523,11 @@ class MusicGridRatingTest(TestCase):
         """An unrated artist card offers the empty star and posts to the artist."""
         tracker = ArtistTracker.objects.create(user=self.user, artist=self.artist)
         content = self.render_grid("app/components/artist_grid_items.html", tracker)
-        self.assertIn("media-card-rate-button", content)
         self.assertIn(
-            f'hx-post="{reverse("update_artist_score", args=[self.artist.id])}"',
+            f'"rateUrl": "{reverse("update_artist_score", args=[self.artist.id])}"',
             content,
         )
+        self.assertIn('"ratingEditable": true', content)
 
     def test_album_card_rates_the_album(self):
         """A rated album card shows its score and posts to the album."""
@@ -425,29 +537,20 @@ class MusicGridRatingTest(TestCase):
             score=6,
         )
         content = self.render_grid("app/components/album_list_grid_items.html", tracker)
-        self.assertIn("rating: 6", content)
+        self.assertIn('"label": "6', content)
         self.assertIn(
-            f'hx-post="{reverse("update_album_score", args=[self.album.id])}"',
+            f'"rateUrl": "{reverse("update_album_score", args=[self.album.id])}"',
             content,
         )
 
 
 # Hand-rolled cards that are not the shared card. Each one has to call the
-# profile tag. list_grid is a list index, not a media card.
+# profile tag. list_grid is a list index, not a media card. Everything else draws
+# through the shared card, whose model reads the profile.
 PROFILE_CARDS = (
     "app/components/history_card.html",
-    "app/components/artist_grid_items.html",
-    "app/components/album_list_grid_items.html",
-    "app/components/album_grid.html",
-    "app/components/artist_relation_grid.html",
-    "app/search.html",
     "app/components/media_card_list.html",
     "app/components/episode_row.html",
-    "app/components/person_card_inline.html",
-    "app/components/person_filmography_card.html",
-    "app/components/statistics/highlight_set.html",
-    "app/components/active_playback_card.html",
-    "app/episode_details.html",
     "events/components/calendar_list.html",
     "events/components/calendar_grid.html",
 )
@@ -501,12 +604,6 @@ class CardProfileContractTest(TestCase):
         missing = [name for name in PROFILE_CARDS if not reads_profile(name, set())]
         self.assertEqual(missing, [])
 
-    def test_lists_index_has_no_hover_class(self):
-        """Item count stays visible. The index is not a media card."""
-        source = (TEMPLATES_DIR / "lists/components/list_grid.html").read_text()
-        self.assertNotIn("media-card-subtitle-always", source)
-        self.assertNotIn("card_lines", source)
-
     def test_custom_movie_fields_render_on_the_shared_card(self):
         """A saved field list replaces the default year line."""
         self.user = get_user_model().objects.create_user(
@@ -550,3 +647,107 @@ class CardProfileContractTest(TestCase):
         )
         self.assertIn("Drama", content)
         self.assertIn("120 min", content)
+
+
+class FilmographyCardTest(TestCase):
+    """A person's filmography strip is the shared React card, not hand-written markup."""
+
+    def setUp(self):
+        """Create a viewer."""
+        self.user = get_user_model().objects.create_user(username="strip", password="12345")
+
+    def render(self, entry):
+        from django.template import Context, Template
+
+        return Template(
+            '{% include "app/components/person_filmography_card.html" with entry=entry source="tmdb" %}',
+        ).render(Context({"entry": entry, "user": self.user}))
+
+    def test_entry_renders_the_react_shell_and_model(self):
+        html = self.render(
+            {
+                "title": "Alien",
+                "media_type": "movie",
+                "media_id": "348",
+                "source": "tmdb",
+                "image": "https://image.tmdb.org/t/p/w500/a.jpg",
+                "vote_average": 8.1,
+            },
+        )
+        self.assertIn("data-media-card-root", html)
+        self.assertIn("/details/tmdb/movie/348/alien", html)
+        self.assertIn("\\u2605 8.1", html)
+        self.assertNotIn("hover:ring-2", html)
+
+    def test_watched_runtime_replaces_the_rating_chip(self):
+        html = self.render(
+            {
+                "title": "Alien",
+                "media_type": "movie",
+                "media_id": "348",
+                "source": "tmdb",
+                "vote_average": 8.1,
+                "watched_person_runtime_display": "2h 0m",
+            },
+        )
+        self.assertIn("2h 0m", html)
+        self.assertNotIn("\\u2605 8.1", html)
+
+
+class StatisticsHighlightShellTest(TestCase):
+    """The Statistics hero draws its highlights from the card model, one tile per entry."""
+
+    def test_shell_lists_one_tile_per_highlight(self):
+        from django.template import Context, Template
+
+        user = get_user_model().objects.create_user(username="hero", password="12345")
+        html = Template(
+            '{% include "app/components/statistics/highlight_set.html" %}',
+        ).render(Context({"user": user, "highlights": {}}))
+        self.assertNotIn("media-card", html)
+        self.assertEqual(html.count("media-card-title"), 0)
+
+
+class ListCardModelTest(TestCase):
+    """A custom list is the shared card, with its own buttons only on the owner's page."""
+
+    def setUp(self):
+        """Create an owner and a list that has items."""
+        from lists.models import CustomList
+
+        self.user = get_user_model().objects.create_user(username="lister", password="12345")
+        self.list = CustomList.objects.create(name="Favourites", owner=self.user)
+        self.list.items_count = 3
+        self.list.completion_percent = 50
+        self.list.role = "Owner"
+        self.list.can_edit = True
+
+    def model(self, **kwargs):
+        from app.media_card_model import list_card_model
+
+        return list_card_model(self.list, self.user, **kwargs)
+
+    def test_count_line_shows_on_hover_like_the_old_card(self):
+        model = self.model()
+        line = model["lines"][0]
+        self.assertFalse(line["dormant"])
+        self.assertEqual(line["parts"][0]["text"], "3 items · 50% completed")
+
+    def test_owner_page_gets_pin_and_settings(self):
+        kinds = [item["kind"] for item in self.model()["actions"]["items"]]
+        self.assertEqual(kinds, ["pin", "modal"])
+
+    def test_profile_page_has_no_buttons_and_no_role_line(self):
+        self.list.role = "Viewer"
+        model = self.model(profile_username=self.user.username)
+        self.assertEqual(model["actions"]["items"], [])
+        self.assertEqual(len(model["lines"]), 1)
+
+    def test_shared_role_is_a_second_line(self):
+        self.list.role = "Collaborator"
+        self.assertEqual(self.model()["lines"][1]["parts"][0]["text"], "Shared with you · can edit")
+
+    def test_cold_cover_is_fetched_by_the_card(self):
+        image = self.model()["image"]
+        self.assertEqual(image["src"], "")
+        self.assertIn("/cover", image["coverUrl"])

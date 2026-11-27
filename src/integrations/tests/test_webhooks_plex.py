@@ -268,10 +268,9 @@ class PlexWebhookTests(TestCase):
                     "title": "The Goldbergs",
                     "parentIndex": 1,
                     "index": 1,
-                    "Guid": [
-                        {"id": "tvdb://360289"},
-                        {"id": "imdb://tt6485512"},
-                    ],
+                    # The legacy TheTVDB agent names the series; a modern
+                    # tvdb:// episode id must not match a show link.
+                    "guid": "com.plexapp.agents.thetvdb://360289/1/1?lang=en",
                 },
             },
         )
@@ -578,6 +577,47 @@ class PlexWebhookTests(TestCase):
         )
         self.assertTrue(progress.completed)
         self.assertGreater(progress.position_seconds, 0)
+        state = live_playback.get_user_playback_state(self.user.id)
+        self.assertIsNotNone(state)
+        self.assertEqual(state["event_type"], "media.scrobble")
+
+    def test_late_play_from_the_same_second_does_not_clear_a_scrobble(self):
+        """Receipt order inside one second survives a reversed backlog."""
+        metadata = {
+            "type": "movie",
+            "title": "The Matrix",
+            "ratingKey": "rk-movie-order",
+            "duration": 8100000,
+            "Guid": [{"id": "tmdb://603"}],
+        }
+        base = {"Account": {"title": "testuser"}, "Metadata": metadata}
+        second = timezone.now().replace(microsecond=0) - timedelta(seconds=5)
+
+        tasks.process_webhook(
+            "plex",
+            {**base, "event": "media.scrobble", "Metadata": {**metadata, "viewOffset": 8000000}},
+            self.user.id,
+            received_at=(second + timedelta(milliseconds=900)).isoformat(),
+            event_id="scrobble-same-second",
+        )
+        tasks.process_webhook(
+            "plex",
+            {**base, "event": "media.play", "Metadata": {**metadata, "viewOffset": 0}},
+            self.user.id,
+            received_at=(second + timedelta(milliseconds=100)).isoformat(),
+            event_id="play-same-second",
+        )
+
+        progress = PlaybackProgress.objects.get(
+            user=self.user,
+            item__media_id="603",
+        )
+        self.assertTrue(progress.completed)
+        self.assertGreater(progress.position_seconds, 0)
+        self.assertEqual(
+            progress.last_event_at,
+            second + timedelta(milliseconds=900),
+        )
         state = live_playback.get_user_playback_state(self.user.id)
         self.assertIsNotNone(state)
         self.assertEqual(state["event_type"], "media.scrobble")
@@ -2238,6 +2278,215 @@ class PlexWebhookTests(TestCase):
             ).exists(),
         )
 
+    @patch("app.providers.tvdb.tv", return_value={})
+    @patch("app.providers.tmdb.search")
+    @patch("app.providers.tmdb.set_tvdb_id_override")
+    @patch("app.providers.tmdb.tv")
+    @patch("app.providers.tvdb.series_tmdb_id", return_value="11235")
+    @patch(
+        "app.providers.tvdb.episode_by_id",
+        return_value={"series_id": 76906, "season_number": 2, "episode_number": 25},
+    )
+    @patch("app.providers.tvdb.enabled", return_value=True)
+    @patch(
+        "app.providers.tmdb.find",
+        return_value={"tv_episode_results": [], "tv_results": [{"id": 37119}]},
+    )
+    @patch("app.providers.tmdb.tv_with_seasons")
+    def test_tv_episode_tvdb_id_never_resolves_as_a_series_id(
+        self,
+        mock_tv_with_seasons,
+        _mock_find,
+        _mock_tvdb_enabled,
+        _mock_episode_by_id,
+        _mock_series_tmdb_id,
+        mock_tv,
+        mock_set_tvdb_override,
+        mock_tmdb_search,
+        _mock_tvdb_tv,
+    ):
+        """A modern-agent episode tvdb:// id is an episode, even when TMDB's
+        find returns the series that shares the number. TVDB episode 220181 is
+        Medabots S3E25 in TVDB order and also the series id of Norwegian Cozy;
+        the fixture keeps TMDB's S2E25 so the TVDB-order remap stays out of it.
+        """
+        mock_tv_with_seasons.return_value = {
+            "title": "Medabots",
+            "image": "",
+            "tvdb_id": "76906",
+            "season/2": {
+                "image": "",
+                "episodes": [{"episode_number": 25, "runtime": 24}],
+            },
+            "related": {"seasons": [{"season_number": 1}, {"season_number": 2}]},
+        }
+        mock_tv.return_value = mock_tv_with_seasons.return_value
+        payload = {
+            "event": "media.scrobble",
+            "Account": {"title": "testuser"},
+            "Metadata": {
+                "librarySectionType": "show",
+                "type": "episode",
+                "ratingKey": "159953",
+                "grandparentRatingKey": "159900",
+                "grandparentTitle": "Medabots",
+                "title": "I, Kilobot",
+                "parentIndex": 2,
+                "index": 25,
+                "Guid": [{"id": "tvdb://220181"}],
+            },
+        }
+
+        response = self._post_payload(payload)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Item.objects.filter(media_id="37119").exists())
+        self.assertTrue(
+            Episode.objects.filter(
+                item__media_id="11235",
+                item__season_number=2,
+                item__episode_number=25,
+            ).exists(),
+        )
+        mock_set_tvdb_override.assert_not_called()
+        mock_tmdb_search.assert_not_called()
+
+        # Ratings, live playback and the importer resolve through the same
+        # extracted ids, so the shared lookup must refuse the series hit too.
+        ids = PlexWebhookProcessor()._extract_external_ids(payload)
+        self.assertTrue(ids["tvdb_is_episode"])
+        self.assertEqual(
+            PlexWebhookProcessor()._find_tv_media_id(ids)[0],
+            "11235",
+        )
+
+    @patch("app.providers.tmdb.tv")
+    @patch("app.providers.tmdb.search")
+    def test_episode_only_tmdb_guid_resolves_same_title_show_by_season(
+        self,
+        mock_tmdb_search,
+        mock_tv,
+    ):
+        """A new episode carries only an episode-level tmdb:// GUID (#1602).
+
+        The id is discarded as non-show, so resolution falls to the title
+        search, which must pass the played season (parentIndex, not the
+        episode index) to break a tie between same-title shows.
+        """
+        mock_tmdb_search.return_value = {
+            "results": [
+                {"media_id": 34634, "title": "Gold Rush", "year": "2010"},
+                {"media_id": 10220, "title": "Gold Rush", "year": ""},
+            ],
+        }
+        mock_tv.side_effect = self._shows_with_seasons({"34634": 17, "10220": 1})
+        payload = {
+            "event": "media.scrobble",
+            "Metadata": {
+                "librarySectionType": "show",
+                "type": "episode",
+                "grandparentTitle": "Gold Rush",
+                "parentIndex": 17,
+                "index": 1,
+                "title": "The Most Gold Wins",
+                "year": 2026,
+                "originallyAvailableAt": "2026-10-02",
+                "Guid": [{"id": "tmdb://7772514"}],
+            },
+        }
+
+        ids = PlexWebhookProcessor().resolve_external_ids(payload)
+
+        self.assertEqual(ids.get("tmdb_id"), "34634")
+
+    TRAITORS_RESULTS = {
+        "results": [
+            {"media_id": 215943, "title": "The Traitors", "origin_country": ["US"]},
+            {"media_id": 155474, "title": "The Traitors", "origin_country": ["BE"]},
+            {"media_id": 215307, "title": "The Traitors", "origin_country": ["GB"]},
+            {"media_id": 212457, "title": "The Traitors", "origin_country": ["AU"]},
+            {"media_id": 233197, "title": "The Traitors", "origin_country": ["DE"]},
+            {"media_id": 271489, "title": "The Traitors", "origin_country": []},
+        ],
+    }
+
+    @staticmethod
+    def _traitors_payload(series_title):
+        return {
+            "event": "media.scrobble",
+            "Metadata": {
+                "librarySectionType": "show",
+                "type": "episode",
+                "grandparentTitle": series_title,
+                "parentIndex": 5,
+                "index": 9,
+                "title": "Playing Chess",
+                "year": 2026,
+                "Guid": [{"id": "tmdb://7841793"}],
+            },
+        }
+
+    @patch("app.providers.tmdb.tv")
+    @patch("app.providers.tmdb.search")
+    def test_country_qualifier_in_series_title_selects_origin_country(
+        self,
+        mock_tmdb_search,
+        mock_tv,
+    ):
+        """"The Traitors (US)" is searched bare and kept to US shows (#2131)."""
+        mock_tmdb_search.return_value = self.TRAITORS_RESULTS
+        mock_tv.side_effect = self._shows_with_seasons(
+            {"215943": 6, "155474": 5, "271489": 2},
+        )
+
+        ids = PlexWebhookProcessor().resolve_external_ids(
+            self._traitors_payload("The Traitors (US)"),
+        )
+
+        self.assertEqual(ids.get("tmdb_id"), "215943")
+        self.assertEqual(mock_tmdb_search.call_args.args[1], "The Traitors")
+
+    @patch("app.providers.tmdb.tv")
+    @patch("app.providers.tmdb.search")
+    def test_uk_qualifier_maps_to_gb_origin_country(
+        self,
+        mock_tmdb_search,
+        mock_tv,
+    ):
+        """Plex writes "UK"; TMDB lists the show's origin country as "GB"."""
+        mock_tmdb_search.return_value = self.TRAITORS_RESULTS
+        mock_tv.side_effect = self._shows_with_seasons(
+            {"215307": 5, "271489": 2},
+        )
+
+        ids = PlexWebhookProcessor().resolve_external_ids(
+            self._traitors_payload("The Traitors (UK)"),
+        )
+
+        self.assertEqual(ids.get("tmdb_id"), "215307")
+
+    @patch("app.providers.tmdb.tv")
+    @patch("app.providers.tmdb.search")
+    def test_country_qualifier_with_no_matching_show_is_not_guessed(
+        self,
+        mock_tmdb_search,
+        mock_tv,
+    ):
+        """A qualifier no candidate carries must not fall back to another show."""
+        mock_tmdb_search.return_value = {
+            "results": [
+                {"media_id": 1, "title": "The Traitors", "origin_country": ["US"]},
+                {"media_id": 2, "title": "The Traitors", "origin_country": ["GB"]},
+            ],
+        }
+        mock_tv.side_effect = self._shows_with_seasons({"1": 6, "2": 6})
+
+        ids = PlexWebhookProcessor().resolve_external_ids(
+            self._traitors_payload("The Traitors (NZ)"),
+        )
+
+        self.assertIsNone(ids.get("tmdb_id"))
+
     @patch("app.providers.tmdb.tv")
     @patch("app.providers.tvdb.enabled", return_value=False)
     @patch("app.providers.tmdb.search")
@@ -3221,6 +3470,65 @@ class PlexWebhookTests(TestCase):
     @patch("app.providers.tmdb.search")
     @patch("app.providers.tmdb.find")
     @patch("app.providers.tmdb.tv_with_seasons")
+    def test_season_rating_keeps_a_dropped_or_paused_show_off_the_shelf(
+        self,
+        mock_tv_with_seasons,
+        mock_find,
+        _mock_search,
+    ):
+        """Rating a season the user hasn't tracked must not start it (#1133)."""
+        mock_find.return_value = {
+            "tv_season_results": [{"show_id": 1396, "season_number": 4}],
+            "tv_results": [],
+        }
+        mock_tv_with_seasons.return_value = {
+            "title": "Breaking Bad",
+            "image": "",
+            "season/4": {"image": "http://example.com/s4.jpg"},
+        }
+        payload = {
+            "event": "media.rate",
+            "Account": {"title": "testuser"},
+            "Metadata": {
+                "type": "season",
+                "title": "Season 4",
+                "parentTitle": "Breaking Bad",
+                "userRating": 7,
+                "Guid": [{"id": "tmdb://525713"}, {"id": "tvdb://2191495"}],
+            },
+        }
+        tv_item = Item.objects.create(
+            media_id="1396",
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.TV.value,
+            title="Breaking Bad",
+            image="",
+        )
+        for status in (Status.DROPPED.value, Status.PAUSED.value):
+            with self.subTest(status=status):
+                TV.objects.filter(user=self.user).delete()
+                tv_instance = TV.objects.create(
+                    item=tv_item,
+                    user=self.user,
+                    status=status,
+                )
+
+                response = self._post_payload(payload)
+
+                self.assertEqual(response.status_code, 200)
+                tv_instance.refresh_from_db()
+                self.assertEqual(tv_instance.status, status)
+                season = Season.objects.get(
+                    item__media_id="1396",
+                    item__season_number=4,
+                    user=self.user,
+                )
+                self.assertEqual(season.status, status)
+                self.assertEqual(season.score, 7)
+
+    @patch("app.providers.tmdb.search")
+    @patch("app.providers.tmdb.find")
+    @patch("app.providers.tmdb.tv_with_seasons")
     def test_season_rating_falls_back_to_parent_title(
         self,
         mock_tv_with_seasons,
@@ -4122,6 +4430,7 @@ class PlexWebhookTests(TestCase):
             "tvdb_id": "98765",
             "plex_guid": None,
             "anidb_id": None,
+            "tvdb_is_episode": False,
         }
 
         self.assertEqual(result, expected)
@@ -4147,6 +4456,7 @@ class PlexWebhookTests(TestCase):
             "tvdb_id": "11969114",
             "plex_guid": None,
             "anidb_id": None,
+            "tvdb_is_episode": False,
         }
         self.assertEqual(result, expected)
 
@@ -4169,6 +4479,7 @@ class PlexWebhookTests(TestCase):
             "tvdb_id": None,
             "plex_guid": None,
             "anidb_id": "12345",
+            "tvdb_is_episode": False,
         }
 
         self.assertEqual(result, expected)
@@ -4185,6 +4496,7 @@ class PlexWebhookTests(TestCase):
             "tvdb_id": None,
             "plex_guid": None,
             "anidb_id": None,
+            "tvdb_is_episode": False,
         }
         self.assertEqual(result, expected)
 
@@ -4208,6 +4520,7 @@ class PlexWebhookTests(TestCase):
             "tvdb_id": "98765",
             "plex_guid": None,
             "anidb_id": None,
+            "tvdb_is_episode": False,
         }
         self.assertEqual(result, expected)
 

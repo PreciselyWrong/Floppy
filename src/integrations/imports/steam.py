@@ -3,11 +3,13 @@ import time
 from collections import defaultdict
 
 import requests
+from billiard.exceptions import SoftTimeLimitExceeded
 
 import app
 from app.models import MediaTypes, Sources, Status
 from app.providers import credentials, services
 from app.providers.igdb import ExternalGameSource, describe_credentials, external_game
+from integrations import import_progress
 from integrations.imports import helpers
 from integrations.imports.helpers import MediaImportError, MediaImportUnexpectedError
 
@@ -68,8 +70,23 @@ class SteamImporter:
             logger.info("No games found for Steam user %s", self.steam_id)
             return {}, ""
 
-        for game_data in owned_games:
-            self._process_game(game_data)
+        total = len(owned_games)
+        for index, game_data in enumerate(owned_games, start=1):
+            import_progress.report(index, total, "Steam")
+            try:
+                self._process_game(game_data)
+            except SoftTimeLimitExceeded:
+                logger.warning(
+                    "Steam import for %s hit the time limit at entry %s/%s",
+                    self.user.username,
+                    index,
+                    total,
+                )
+                self.warnings.append(
+                    "Import stopped partway through because it was taking too "
+                    "long. Run the import again to pick up the remaining games.",
+                )
+                break
 
         helpers.bulk_create_media(self.bulk_media, self.user)
 

@@ -1,55 +1,5 @@
-
-{% load i18n %}
 {% load app_tags %}
-{% load user_tags %}
-<div class="w-36 shrink-0" data-person-credit-card="true">
-  <div class="person-credit-card media-card{% card_subtitle_class 'person' %}{% card_title_classes 'person' %} flex flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] shadow-lg transition-colors hover:border-[var(--color-link)] group">
-    <div class="relative">
-      {% if person.person_id and person.name %}
-        <a href="{% url 'person_detail' source=media.source person_id=person.person_id name=person.name|slug %}">
-      {% endif %}
-      <img loading="lazy" decoding="sync" alt="{{ person.name|default:'Unknown Person' }}"
-           class="media-card-poster w-full aspect-[2/3] bg-[var(--color-surface-alt)] {% if person.image and person.image != IMG_NONE %}object-cover{% endif %}"
-           src="{{ person.image|default:IMG_NONE|image_url }}">
-      {% if person.person_id and person.name %}</a>{% endif %}
-      {% if person.episode_count %}
-        <span class="absolute top-2 right-2 z-20 opacity-0 group-hover:opacity-100 transition-opacity
-                     bg-gray-900/90 text-white text-[11px] font-medium px-2 py-1 rounded-md shadow-md pointer-events-none">
-          {% blocktranslate trimmed with value_1=person.episode_count count count=person.episode_count|safe_count %}{{ value_1 }} ep{% plural %}{{ value_1 }} eps{% endblocktranslate %}
-        </span>
-      {% endif %}
-    </div>
-    <div class="media-card-body border-t border-[var(--color-border)] p-3" data-person-credit-details="true">
-      <div class="media-card-title-row">
-        {% if person.person_id and person.name %}
-          <a href="{% url 'person_detail' source=media.source person_id=person.person_id name=person.name|slug %}"
-             class="media-card-title text-sm font-semibold text-[var(--color-text)] hover:text-[var(--color-link)] transition duration-300 line-clamp-1 block min-w-0"
-             title="{{ person.name }}">{{ person.name }}</a>
-        {% else %}
-          <p class="media-card-title text-sm font-semibold text-[var(--color-text)] line-clamp-1 min-w-0" title="{{ person.name|default:'Unknown Person' }}">{{ person.name|default:"Unknown Person" }}</p>
-        {% endif %}
-      </div>
-      {% card_lines 'person' person %}
-      <div class="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-[var(--color-text-muted)]">
-        {% if person.age_at_credit is not None %}<span class="rounded-full bg-[var(--color-surface-alt)] px-1.5 py-0.5">Age {{ person.age_at_credit }}</span>{% endif %}
-      </div>
-      {% if person.known_for %}
-        <div class="pt-3" data-person-credit-known-for="true">
-          <p class="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">{{ person.known_for_label|default:"Your history" }}</p>
-          <div class="flex gap-1.5">
-            {% for entry in person.known_for %}
-              <a href="{% url 'media_details' source=entry.source media_type=entry.media_type media_id=entry.media_id title=entry.title|slug %}"
-                 class="min-w-0 flex-1 rounded-md focus:outline-none focus:ring-2 focus:ring-[var(--color-link)]"
-                 title="{{ entry.title }}"
-                 aria-label="{{ entry.title }}">
-                <img alt="{{ entry.title }}"
-                     class="w-full aspect-[2/3] rounded-md object-cover bg-[var(--color-surface-alt)]"
-                     src="{{ entry.image|default:IMG_NONE|image_url }}">
-              </a>
-            {% endfor %}
-          </div>
-        </div>
-      {% endif %}
-    </div>
-  </div>
+{# Same wrapper as home_grid.html so the pre-mount card matches the mounted rail width (shelfCardWidth). React (mountPeople) draws the card; the shell is the first paint. #}
+<div class="home-row-card {{ media_list.card_width_class|default:'w-44' }} shrink-0">
+  {% include "app/components/card_shell.html" with href=card.href title=person.name|default:"Unknown Person" image=person.image|default:IMG_NONE|image_url aspect="2/3" %}
 </div>
