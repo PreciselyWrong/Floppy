@@ -72,6 +72,33 @@ def _href(ctx):
     return url
 
 
+def _resume_links(ctx):
+    """Where a Home resume card sends the poster and the title, or None.
+
+    The poster and the episode label open the next episode while the title
+    keeps opening the series, so the two cannot share ``href``.
+    """
+    if not ctx.get("resume_navigation"):
+        return None
+    override = ctx.get("title_item_override")
+    return {
+        "episode": app_tags.next_episode_url(ctx["item"], ctx.get("media")),
+        "series": app_tags.media_url(override) if override else "",
+    }
+
+
+def _resume_hrefs(resume):
+    """Card model keys that override ``href``; empty unless the card resumes."""
+    if not resume:
+        return {}
+    hrefs = {}
+    if resume["episode"]:
+        hrefs["posterHref"] = resume["episode"]
+    if resume["series"]:
+        hrefs["titleHref"] = resume["series"]
+    return hrefs
+
+
 def _title(ctx, media_type):
     item = ctx["item"]
     if media_type == MediaTypes.SEASON.value:
@@ -322,7 +349,11 @@ def _item_lines_by_precedence(ctx, media_type):
         if match is not None:
             label = _(ctx.get("subtitle_match_label") or "match")
             bits.append(f"{match}% {label}")
-        lines.append({"parts": [{"text": " • ".join(bits)}]})
+        part = {"text": " • ".join(bits)}
+        resume = _resume_links(ctx)
+        if override and match is None and resume and resume["episode"]:
+            part["href"] = resume["episode"]
+        lines.append({"parts": [part]})
         if ctx.get("provenance_text"):
             lines.append({"variant": "provenance", "parts": [{"text": ctx["provenance_text"]}]})
         return lines
@@ -448,6 +479,7 @@ def card_model(ctx):
         image = show.image
     video = media_type == MediaTypes.VIDEO.value
     actions = card_actions(ctx)
+    resume = _resume_links(ctx)
     source = _safe(item, "source")
     media_id = _safe(item, "media_id")
     # These types use the generic consumption API. Episodes, videos and music
@@ -471,6 +503,7 @@ def card_model(ctx):
         "recommend": bool(ctx.get("is_recommend_mode")),
         "bulkItemId": _safe(item, "id") if ctx.get("enable_bulk_select") else None,
         "href": _href(ctx),
+        **_resume_hrefs(resume),
         "image": {
             "src": app_tags.image_url(
                 app_tags.youtube_landscape_thumbnail(image) if video else card_image_url(image),
@@ -900,7 +933,8 @@ def card_actions(ctx):
         items.extend([lists_button(), history_button()])
 
     overlay_href = (
-        _safe(media, "card_tile_url")
+        (_resume_links(ctx) or {}).get("episode")
+        or _safe(media, "card_tile_url")
         or (app_tags.music_album_url(media.album) if _safe(media, "album") else None)
         or (app_tags.music_artist_url(media.artist) if _safe(media, "artist") else None)
         or (_href({**ctx, "public_view": False, "public_list_reference": None}))

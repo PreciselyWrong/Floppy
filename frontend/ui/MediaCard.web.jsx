@@ -240,6 +240,10 @@ function Line({ line }) {
             <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
           </svg><span className="font-medium">{part.text}</span></span></React.Fragment>;
       }
+      if (part.href) {
+        return <React.Fragment key={index}>{sep}<a href={part.href} data-resume-episode-label-link="true" {...{ 'hx-disable': '' }}
+          className="hover:text-[var(--color-link)]">{part.text}</a></React.Fragment>;
+      }
       if (part.link) return <React.Fragment key={index}>{sep}<span className="text-[var(--color-link)] font-medium">{part.text}</span></React.Fragment>;
       return <React.Fragment key={index}>{sep}{part.muted
         ? <span className="ml-1 text-[var(--color-text-muted)]">{part.text}</span> : part.text}</React.Fragment>;
@@ -682,7 +686,7 @@ export const MediaCard = React.memo(function MediaCard({
   const card = <>
     <div ref={visualRef} className={`media-card-visual relative${quickActive || quickOpen ? ' media-quick-status-active' : ''}`}>
       {model.recommend ? <div className="cursor-pointer">{art.src ? <img decoding="sync" loading="lazy" alt={model.title}
-        className={imgClass} style={aspectStyle} src={art.src} data-image-source={art.source} /> : <div className={imgClass} style={aspectStyle} />}</div> : <a href={model.href} {...(model.boost ? { 'hx-boost': 'true' } : {})} {...(model.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})} onClick={(event) => {
+        className={imgClass} style={aspectStyle} src={art.src} data-image-source={art.source} /> : <div className={imgClass} style={aspectStyle} />}</div> : <a href={model.posterHref || model.href} {...(model.posterHref ? { 'data-resume-episode-link': 'true', 'hx-disable': '' } : model.boost ? { 'hx-boost': 'true' } : {})} {...(model.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})} onClick={(event) => {
         if (selection?.active) { event.preventDefault(); selection.toggle(); }
         else if (onOpen) { event.preventDefault(); onOpen(); }
       }}>
@@ -736,8 +740,8 @@ export const MediaCard = React.memo(function MediaCard({
               : 'mt-0.5 block text-xs text-[var(--color-text-muted)] hover:text-[var(--color-link)] line-clamp-1'}>{part.label}</a>)}
         </div> : model.recommend ? <h3 ref={titleRef} title={model.title} data-rest-title={restTitle || undefined}
           className="media-card-title font-medium text-[var(--color-text)] line-clamp-1 text-sm leading-tight min-w-0">{model.title}</h3>
-          : <a ref={titleRef} href={model.href} title={model.title} data-rest-title={restTitle || undefined}
-          onClick={onOpen ? (event) => { event.preventDefault(); onOpen(); } : undefined} {...(model.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})} {...(model.boost ? { 'hx-boost': 'true' } : {})}
+          : <a ref={titleRef} href={model.titleHref || model.href} title={model.title} data-rest-title={restTitle || undefined}
+          onClick={onOpen ? (event) => { event.preventDefault(); onOpen(); } : undefined} {...(model.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})} {...(model.titleHref ? { 'data-resume-title-link': 'true', 'hx-disable': '' } : model.boost ? { 'hx-boost': 'true' } : {})}
           className={`media-card-title text-sm font-semibold text-[var(--color-text)] ${model.publicView ? '' : 'hover:text-[var(--color-link)] '}transition duration-300 line-clamp-1 min-w-0`}>{model.title}</a>}
         {model.altTitle && <AltTitle text={model.altTitle} label={copy.altTitle} />}
         {model.scoreText != null && <span className="flex items-center gap-1 text-xs text-yellow-300 shrink-0">
