@@ -56,7 +56,8 @@ docker compose up -d
 - Les images personnelles sont immuables (`ghcr.io/preciselywrong/floppy:sha-<commit>`); conserver seulement l'image active et la dernière image `floppy:pre-custom-*` de retour arrière.
 - Le développement local s'exécute depuis les sources; Docker sert au build, au smoke et au déploiement.
 - `src/static/css/main.css` est généré mais versionné et chargé par `src/templates/base.html`; toute modification Tailwind doit mettre à jour source et sortie.
-- Les migrations du projet source expriment une intention, jamais un fichier à copier : définir l'état final, auditer les données et générer une migration sur le graphe Floppy courant.
+- Les migrations du projet source expriment une intention, jamais un fichier à copier : définir l'état final, auditer les données et générer une migration sur le graphe Floppy courant. Exception, la synchro de `custom` : une nouvelle migration upstream garde son fichier et se rebranche sur la dernière migration de la fork, pour que les synchros suivantes s'enchaînent.
+- Synchro hebdomadaire de `custom` avec la dernière version upstream, publication et déploiement automatiques : [docs/agents/upstream_weekly_sync.md](docs/agents/upstream_weekly_sync.md).
 - `docs/agents/media_type_integration.md` régit les nouveaux types; le vocabulaire vient de `app.models.choices.MediaTypes` et `app.config.MEDIA_TYPE_CONFIG`.
 - `src/app/log_safety.py`, installé par `src/config/__init__.py`, filtre les secrets avant tout handler.
 - `LoginRequiredMiddleware` protège toutes les vues; une route publique doit porter explicitement `@login_not_required`.
