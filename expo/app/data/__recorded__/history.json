@@ -4,7 +4,7 @@
     "next": "http://testserver/api/v1/history/?limit=31&offset=31&max_entries_per_day=30",
     "offset": 0,
     "previous": null,
-    "total": 41
+    "total": 40
   },
   "results": [
     {
@@ -180,51 +180,6 @@
       "weekday": "Wednesday"
     },
     {
-      "date": "2026-01-13",
-      "date_display": "January 13, 2026",
-      "entries": [
-        {
-          "created_at": "2026-01-15T12:00:00Z",
-          "display_title": "Sample Manga",
-          "end_date": "2026-01-13T12:00:00Z",
-          "entry_key": "manga-1",
-          "episode_code": null,
-          "episode_label": null,
-          "genres": [
-            "Drama"
-          ],
-          "instance_id": 1,
-          "item": {
-            "genres": [
-              "Drama"
-            ],
-            "id": 10,
-            "library_media_type": "manga",
-            "localized_title": null,
-            "media_id": "9400401",
-            "media_type": "manga",
-            "original_title": null,
-            "source": "mal",
-            "title": "Sample Manga"
-          },
-          "media_type": "manga",
-          "played_at_local": "2026-01-13T12:00:00Z",
-          "poster": "https://example.com/manga.jpg",
-          "runtime_display": "720h 00min",
-          "runtime_minutes": 43200.0,
-          "score": 9.0,
-          "start_date": "2025-12-14T12:00:00Z",
-          "status": "In progress",
-          "title": "Sample Manga"
-        }
-      ],
-      "entries_truncated": false,
-      "entry_count": 1,
-      "total_minutes": 43200.0,
-      "total_runtime_display": "720h 00min",
-      "weekday": "Tuesday"
-    },
-    {
       "date": "2026-01-12",
       "date_display": "January 12, 2026",
       "entries": [
@@ -276,40 +231,6 @@
       "entries": [
         {
           "created_at": "2026-01-15T12:00:00Z",
-          "display_title": "Sample Book",
-          "end_date": "2026-01-11T12:00:00Z",
-          "entry_key": "book-1",
-          "episode_code": null,
-          "episode_label": null,
-          "genres": [
-            "Drama"
-          ],
-          "instance_id": 1,
-          "item": {
-            "genres": [
-              "Drama"
-            ],
-            "id": 12,
-            "library_media_type": "book",
-            "localized_title": null,
-            "media_id": "OL9400601M",
-            "media_type": "book",
-            "original_title": null,
-            "source": "openlibrary",
-            "title": "Sample Book"
-          },
-          "media_type": "book",
-          "played_at_local": "2026-01-11T12:00:00Z",
-          "poster": "https://example.com/book.jpg",
-          "runtime_display": "720h 00min",
-          "runtime_minutes": 43200.0,
-          "score": 8.0,
-          "start_date": "2025-12-12T12:00:00Z",
-          "status": "In progress",
-          "title": "Sample Book"
-        },
-        {
-          "created_at": "2026-01-15T12:00:00Z",
           "date_range_display": "Dec 13 - Jan 12",
           "display_title": "Sample Game",
           "end_date": "2026-01-12T12:00:00Z",
@@ -345,9 +266,9 @@
         }
       ],
       "entries_truncated": false,
-      "entry_count": 2,
-      "total_minutes": 43200.0,
-      "total_runtime_display": "720h 00min",
+      "entry_count": 1,
+      "total_minutes": 0,
+      "total_runtime_display": "0min",
       "weekday": "Sunday"
     },
     {
@@ -2419,6 +2340,87 @@
       "total_minutes": 1440.0,
       "total_runtime_display": "24h 00min",
       "weekday": "Tuesday"
+    },
+    {
+      "date": "2025-12-15",
+      "date_display": "December 15, 2025",
+      "entries": [
+        {
+          "created_at": "2026-01-15T12:00:00Z",
+          "date_range_display": "Dec 13 - Jan 12",
+          "display_title": "Sample Game",
+          "end_date": "2026-01-12T12:00:00Z",
+          "entry_key": "1-20251215",
+          "episode_code": null,
+          "episode_label": null,
+          "genres": [
+            "Drama"
+          ],
+          "instance_id": 1,
+          "item": {
+            "genres": [
+              "Drama"
+            ],
+            "id": 11,
+            "library_media_type": "game",
+            "localized_title": null,
+            "media_id": "9400501",
+            "media_type": "game",
+            "original_title": null,
+            "source": "igdb",
+            "title": "Sample Game"
+          },
+          "media_type": "game",
+          "played_at_local": "2025-12-15T00:00:00Z",
+          "poster": "https://example.com/game.jpg",
+          "progress_display": "1min",
+          "runtime_display": null,
+          "runtime_minutes": 0,
+          "score": 7.0,
+          "start_date": "2025-12-13T12:00:00Z",
+          "title": "Sample Game"
+        },
+        {
+          "created_at": "2026-01-15T12:00:00Z",
+          "date_range_display": "Dec 9 - Jan 8",
+          "display_title": "Sample Board Game",
+          "end_date": "2026-01-08T12:00:00Z",
+          "entry_key": "1-20251215",
+          "episode_code": null,
+          "episode_label": null,
+          "genres": [
+            "Drama"
+          ],
+          "instance_id": 1,
+          "item": {
+            "genres": [
+              "Drama"
+            ],
+            "id": 15,
+            "library_media_type": "boardgame",
+            "localized_title": null,
+            "media_id": "9400801",
+            "media_type": "boardgame",
+            "original_title": null,
+            "source": "bgg",
+            "title": "Sample Board Game"
+          },
+          "media_type": "boardgame",
+          "played_at_local": "2025-12-15T00:00:00Z",
+          "poster": "https://example.com/boardgame.jpg",
+          "progress_display": "1 play",
+          "runtime_display": "24h 00min",
+          "runtime_minutes": 1440.0,
+          "score": 8.0,
+          "start_date": "2025-12-09T12:00:00Z",
+          "title": "Sample Board Game"
+        }
+      ],
+      "entries_truncated": false,
+      "entry_count": 2,
+      "total_minutes": 1440.0,
+      "total_runtime_display": "24h 00min",
+      "weekday": "Monday"
     }
   ]
 }

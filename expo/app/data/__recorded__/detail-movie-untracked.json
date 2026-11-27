@@ -58,6 +58,18 @@
       "view_all_text": null,
       "view_all_url": null
     },
+    "guest_row": {
+      "card_width_class": "w-44",
+      "items": [],
+      "loaded_count": 0,
+      "row_id": "detail-guest",
+      "show_played_chip": false,
+      "summary_inline": null,
+      "title": "Guest Stars",
+      "total": 0,
+      "view_all_text": null,
+      "view_all_url": null
+    },
     "recommendations_row": {
       "card_surface": "detail_recommendations",
       "card_width_class": "w-44",
@@ -112,7 +124,11 @@
         "related",
         "cast",
         "crew",
-        "recommendations"
+        "recommendations",
+        "reviews"
+      ],
+      "hero": [
+        "ratings"
       ],
       "sidebar": [
         "history",
