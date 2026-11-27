@@ -325,6 +325,14 @@ class CalendarViewTests(TestCase):
         self.assertContains(response, "The Grand Adventure")
         self.assertNotContains(response, "Quiet Evening")
         self.assertEqual(response.context["search_query"], "grand")
+        navigation = response.context["calendar_props"]["navigation"]
+        for url in [
+            navigation["previous"],
+            navigation["next"],
+            navigation["today"],
+            *navigation["views"].values(),
+        ]:
+            self.assertIn("q=grand", url)
 
     @patch("events.models.Event.objects.get_user_events")
     @patch.object(get_user_model(), "update_preference")

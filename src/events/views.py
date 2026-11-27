@@ -2,6 +2,7 @@ import calendar as cal
 import logging
 from collections import defaultdict
 from datetime import UTC, date, timedelta
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib import messages
@@ -505,6 +506,12 @@ def _release_calendar_props(request, context):
     release_type_choices = context["release_type_choices"]
     available_statuses = context["available_statuses_by_type"]
     calendar_url = reverse("calendar")
+    # The fork's title search must survive month and view changes.
+    search = (
+        f"&{urlencode({'q': context['search_query']})}"
+        if context.get("search_query")
+        else ""
+    )
 
     releases = {
         str(day): [_release_props(request, release) for release in day_releases]
@@ -572,19 +579,19 @@ def _release_calendar_props(request, context):
         "navigation": {
             "previous": (
                 f"{calendar_url}?month={context['prev_month']}"
-                f"&year={context['prev_year']}"
+                f"&year={context['prev_year']}{search}"
             ),
             "next": (
                 f"{calendar_url}?month={context['next_month']}"
-                f"&year={context['next_year']}"
+                f"&year={context['next_year']}{search}"
             ),
             "today": (
                 f"{calendar_url}?month={context['today'].month}"
-                f"&year={context['today'].year}"
+                f"&year={context['today'].year}{search}"
             ),
             "views": {
-                "grid": f"{calendar_url}?view=grid&month={month}&year={year}",
-                "list": f"{calendar_url}?view=list&month={month}&year={year}",
+                "grid": f"{calendar_url}?view=grid&month={month}&year={year}{search}",
+                "list": f"{calendar_url}?view=list&month={month}&year={year}{search}",
             },
         },
         "menu": context["calendar_menu"],
