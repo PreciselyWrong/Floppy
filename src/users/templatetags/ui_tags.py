@@ -867,6 +867,46 @@ def _people_island(context, root, props, body):
     }, request=context.get("request"))
 
 
+def _people_age_label(age, at_death=False):
+    """Return the "Age N" line, or an empty string when the age is unknown."""
+    from django.utils.translation import gettext as _
+
+    if age is None:
+        return ""
+    if at_death:
+        return _("Age %(age)s (at death)") % {"age": age}
+    return _("Age %(age)s") % {"age": age}
+
+
+def _people_known_for(person):
+    """Shape a credit's known-for titles (the user's history first) for the card footer."""
+    from django.conf import settings
+
+    from app.templatetags.app_tags import image_url
+    from app.templatetags.app_tags import slug as slug_value
+
+    entries = [
+        {
+            "id": f"{entry['source']}:{entry['media_type']}:{entry['media_id']}",
+            "title": entry["title"],
+            "imageUrl": image_url(entry.get("image") or settings.IMG_NONE),
+            "href": reverse(
+                "media_details",
+                kwargs={
+                    "source": entry["source"],
+                    "media_type": entry["media_type"],
+                    "media_id": entry["media_id"],
+                    "title": slug_value(entry["title"]),
+                },
+            ),
+        }
+        for entry in person.get("known_for") or []
+    ]
+    if not entries:
+        return None
+    return {"label": person.get("known_for_label") or "Your history", "entries": entries}
+
+
 def _people_cast_props(context, row, source, collapse_key):
     """Shape one cast or crew row for the shared person card rail."""
     from django.conf import settings
@@ -921,6 +961,9 @@ def _people_cast_props(context, row, source, collapse_key):
             "source": source or "",
             "slug": slug_value(name),
             "href": href,
+            "episodeCount": person.get("episode_count") or 0,
+            "ageLabel": _people_age_label(person.get("age_at_credit")),
+            "knownFor": _people_known_for(person),
         })
     view_all = None
     if row.get("view_all_url") and row.get("view_all_text"):
@@ -1042,6 +1085,7 @@ def _person_hero_props(context):
             "sourceLabel": source_readable(context.get("source")),
             "sourceUrl": context.get("source_url") or "",
             "isAuthor": is_author,
+            "ageLabel": _people_age_label(person.get("age"), bool(person.get("death_date"))),
         },
         "counts": counts,
         "historyUrl": context.get("history_filter_url") or "",

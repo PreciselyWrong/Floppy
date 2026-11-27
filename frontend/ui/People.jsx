@@ -181,6 +181,7 @@ export function PersonHero({
     </View>
     <View style={[styles.heroBody, wide && styles.heroBodyWide]}>
       <Text role="heading" aria-level={headingLevel} style={[styles.heroTitle, { color: colors.text }]}>{person.name}</Text>
+      {person.ageLabel ? <Text style={[styles.heroAge, { color: colors.textSecondary }]}>{person.ageLabel}</Text> : null}
       {person.knownForDepartment || counts.length ? <View style={styles.chipRow}>
         {person.knownForDepartment ? <Badge label={person.knownForDepartment} tone="indigo" size="md"
           palette={badgePalette(colors)} /> : null}
@@ -276,10 +277,35 @@ function peoplePalette(colors) {
   return { ...colors, card: colors.surface };
 }
 
-export function PersonCard({ person = {}, palette, onOpen }) {
+// What a credit adds under the poster: the age at the credit and the titles the user knows the person from.
+export function PersonCreditFooter({ person = {}, palette, onOpenEntry }) {
   const colors = mergePalette(palette);
-  return <MediaCard variant="grid" model={personCardModel(person)} palette={peoplePalette(colors)} width="100%"
-    onOpen={onOpen ? () => onOpen(person) : undefined} />;
+  const entries = person.knownFor?.entries || [];
+  if (!person.ageLabel && !entries.length) return null;
+  return <View style={styles.creditFooter} {...{ 'data-person-credit-details': 'true' }}>
+    {person.ageLabel ? <Text style={[styles.creditAge, { color: colors.textMuted, backgroundColor: colors.surface }]}>
+      {person.ageLabel}
+    </Text> : null}
+    {entries.length ? <View style={styles.knownFor} {...{ 'data-person-credit-known-for': 'true' }}>
+      <Text style={[styles.knownForLabel, { color: colors.textMuted }]}>{person.knownFor.label}</Text>
+      <View style={styles.knownForRow}>
+        {entries.map(entry => <Pressable key={entry.id} accessibilityRole="link" accessibilityLabel={entry.title}
+          {...{ href: entry.href }} onPress={onOpenEntry ? () => onOpenEntry(entry) : undefined} style={styles.knownForLink}>
+          <Image accessibilityLabel={entry.title} source={{ uri: entry.imageUrl }}
+            style={[styles.knownForArt, { backgroundColor: colors.surface }]} resizeMode="cover" />
+        </Pressable>)}
+      </View>
+    </View> : null}
+  </View>;
+}
+
+export function PersonCard({ person = {}, palette, onOpen, onOpenEntry }) {
+  const colors = mergePalette(palette);
+  return <View>
+    <MediaCard variant="grid" model={personCardModel(person)} palette={peoplePalette(colors)} width="100%"
+      onOpen={onOpen ? () => onOpen(person) : undefined} />
+    <PersonCreditFooter person={person} palette={palette} onOpenEntry={onOpenEntry} />
+  </View>;
 }
 
 export function CreditCard({ entry = {}, palette, onOpen }) {
@@ -506,6 +532,7 @@ const styles = StyleSheet.create({
   heroBody: { gap: 12, minWidth: 0 },
   heroBodyWide: { flex: 1 },
   heroTitle: { fontSize: 30, fontWeight: '700', lineHeight: 36 },
+  heroAge: { fontSize: 14, lineHeight: 20 },
   heroAction: { padding: 12, borderRadius: 10 },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
   card: { padding: 14, borderRadius: 10, gap: 8 },
@@ -525,6 +552,14 @@ const styles = StyleSheet.create({
   cardMeta: { fontSize: 11, lineHeight: 15 },
 cardMetaWrap: { overflow: 'hidden' },
   cornerChipText: { fontSize: 11, fontWeight: '600' },
+  creditFooter: { marginTop: 4, gap: 8 },
+  creditAge: { alignSelf: 'flex-start', fontSize: 11, lineHeight: 15, paddingHorizontal: 6, paddingVertical: 2,
+    borderRadius: 9999, overflow: 'hidden' },
+  knownFor: { gap: 6 },
+  knownForLabel: { fontSize: 10, fontWeight: '600', letterSpacing: 0.5, textTransform: 'uppercase' },
+  knownForRow: { flexDirection: 'row', gap: 6 },
+  knownForLink: { flex: 1, minWidth: 0 },
+  knownForArt: { width: '100%', aspectRatio: 2 / 3, borderRadius: 6 },
   gallery: { gap: 10 },
   galleryPreview: { aspectRatio: 16 / 9, borderRadius: 10, overflow: 'hidden', position: 'relative' },
   fill: { flex: 1 },

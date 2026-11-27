@@ -33,6 +33,7 @@ from app.people_views import _person_age, _select_known_for
 from app.tests.card_props import card_models
 from users.card_metadata import ABSORBED_PREFERENCE_FIELDS, apply_absorbed_preference
 from users.models import DateFormatChoices
+from users.templatetags.ui_tags import _person_hero_props
 
 
 class PersonDetailViewTests(TestCase):
@@ -46,6 +47,16 @@ class PersonDetailViewTests(TestCase):
             {"media_type": "movie", "media_id": "2", "is_watched": True, "vote_average": 8},
         ]
         self.assertEqual([entry["media_id"] for entry in _select_known_for(entries)], ["2", "1"])
+
+    def test_person_hero_props_carry_the_age_line(self):
+        living = _person_hero_props({"person": {"name": "Alive", "age": 41}})
+        self.assertEqual(living["person"]["ageLabel"], "Age 41")
+        late = _person_hero_props(
+            {"person": {"name": "Late", "age": 60, "death_date": "2020-01-01"}},
+        )
+        self.assertEqual(late["person"]["ageLabel"], "Age 60 (at death)")
+        unknown = _person_hero_props({"person": {"name": "Unknown", "age": None}})
+        self.assertEqual(unknown["person"]["ageLabel"], "")
 
     def setUp(self):
         self.credentials = {"username": "test", "password": "12345"}
