@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from django.core.cache import cache
 from django.test import override_settings
+from django.urls import reverse
 from django.utils import timezone
 
 from app.cache_utils import build_home_row_cache_key
@@ -445,6 +446,101 @@ class HomeTests(FloppyApiTestCase):
         row = response.json()["row"]
         self.assertEqual(row["items"], [])
         self.assertEqual(row["loadedCount"], total)
+
+    @patch("app.history_cache.get_cached_history_window", autospec=True)
+    def test_home_row_carries_the_activity_journal_days(self, cached_window):
+        """The React Home renders the journal from the row's days, not `items`."""
+        played_at = timezone.now()
+        show = {"source": Sources.TMDB.value, "media_id": "1399", "title": "Thrones"}
+
+        def episode(number):
+            return {
+                "media_type": MediaTypes.EPISODE.value,
+                "title": "Thrones",
+                "episode_title": f"Chapter {number}",
+                "season_number": 1,
+                "episode_number": number,
+                "runtime_minutes": 50,
+                "played_at_local": played_at,
+                "show": show,
+                "item": {
+                    "media_type": MediaTypes.EPISODE.value,
+                    "source": Sources.TMDB.value,
+                    "media_id": "1399",
+                    "title": "Thrones",
+                    "season_number": 1,
+                    "episode_number": number,
+                },
+            }
+
+        cached_window.return_value = (
+            [
+                {
+                    "day_key": "2026-08-25",
+                    "date_display": "25 August 2026",
+                    "weekday": "Tuesday",
+                    "total_runtime_display": "3h 10min",
+                    "entries": [
+                        episode(2),
+                        episode(1),
+                        {
+                            "media_type": MediaTypes.MOVIE.value,
+                            "title": "Journal Movie",
+                            "runtime_minutes": 90,
+                            "played_at_local": played_at,
+                            "poster": "https://example.com/poster.jpg",
+                            "item": {
+                                "media_type": MediaTypes.MOVIE.value,
+                                "source": Sources.TMDB.value,
+                                "media_id": "603",
+                                "title": "Journal Movie",
+                            },
+                        },
+                    ],
+                }
+            ],
+            1,
+        )
+        row = HomeScreenRow.objects.create(
+            user=self.user1,
+            media_type="all",
+            row_type="watch_history",
+            sort_by=HomeSortChoices.RECENT,
+            filters={"binge_grouping": True},
+        )
+
+        response = self.call_api(
+            "get", "api_home_row", args=(row.pk,), headers=self.auth_headers,
+        )
+
+        self.assertEqual(response.status_code, HTTP.OK)
+        payload = response.json()["row"]
+        self.assertEqual(payload["kind"], "journal")
+        self.assertEqual(payload["loadedCount"], payload["total"])
+        journal = payload["journal"]
+        self.assertEqual(journal["historyUrl"], reverse("history"))
+        day = journal["days"][0]
+        self.assertEqual(day["weekday"], "Tuesday")
+        self.assertEqual(day["dateLabel"], "25 August 2026")
+        self.assertEqual(day["runtimeLabel"], "3h 10min")
+        binge, movie = day["items"]
+        self.assertTrue(binge["isGroup"])
+        self.assertEqual(binge["title"], "Thrones")
+        self.assertEqual(binge["episodeRange"], "S01E01-E02")
+        self.assertEqual(binge["count"], 2)
+        self.assertEqual(binge["runtimeMinutes"], 100)
+        self.assertEqual(
+            [ep["episodeCode"] for ep in binge["episodes"]], ["S01E02", "S01E01"],
+        )
+        self.assertEqual(binge["episodes"][0]["title"], "Chapter 2")
+        self.assertIn("/details/", binge["episodes"][0]["href"])
+        self.assertFalse(movie["isGroup"])
+        self.assertEqual(movie["title"], "Journal Movie")
+        self.assertEqual(movie["mediaType"], MediaTypes.MOVIE.value)
+        self.assertIn("/details/", movie["href"])
+        self.assertTrue(movie["image"])
+        self.assertTrue(movie["time"])
+        self.assertEqual(movie["runtimeMinutes"], 90)
 
     def test_home_row_hides_a_row_the_user_cannot_see(self):
         """A missing/disabled row returns an empty window, not an error."""

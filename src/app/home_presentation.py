@@ -5,13 +5,16 @@ semantics and card content. This module only reshapes those values for the
 universal React composition; no HTML or transport reaches presentation.
 """
 
+from django.conf import settings
 from django.middleware.csrf import get_token
 from django.urls import reverse
 from django.utils.translation import gettext as _
 
 from app.card_surfaces import card_context
 from app.media_card_model import progress_changer_model
+from app.templatetags import app_tags
 from users.models import QuickSeasonUpdateChoices
+from users.templatetags import user_tags
 
 
 def _request_csrf(request):
@@ -77,8 +80,134 @@ def _entry_model(entry, row, user, request):
     }
 
 
+def _value(source, key):
+    if isinstance(source, dict):
+        return source.get(key)
+    return getattr(source, key, None)
+
+
+def _journal_image(entry):
+    poster = entry.get("poster") or _value(entry.get("item"), "image")
+    return app_tags.image_url(poster or settings.IMG_NONE)
+
+
+def _journal_episode_code(entry):
+    season = entry.get("season_number")
+    episode = entry.get("episode_number")
+    if season is None or episode is None:
+        return None
+    return f"S{season:02d}E{episode:02d}"
+
+
+def _journal_score(entry, user):
+    score = entry.get("score")
+    if not app_tags.show_media_score(score, user):
+        return None
+    return str(app_tags.score_display(score, user))
+
+
+def _journal_entry(entry, user):
+    """Return the fields the server journal template shows for one entry."""
+    item = entry.get("item")
+    title = entry.get("title") or ""
+    episode_title = entry.get("episode_title")
+    return {
+        "mediaType": entry.get("media_type") or "",
+        "href": app_tags.media_url(item) if item else "",
+        "image": _journal_image(entry),
+        "title": entry.get("series_title") or title,
+        "episodeCode": _journal_episode_code(entry),
+        "episodeTitle": episode_title if episode_title != title else None,
+        "author": entry.get("author") or None,
+        "time": user_tags.user_time_format(entry.get("played_at_local"), user),
+        "runtimeMinutes": entry.get("runtime_minutes") or 0,
+        "rewatchCount": entry.get("rewatch_count") or 0,
+        "score": _journal_score(entry, user),
+        "publicScore": entry.get("public_score"),
+    }
+
+
+def _journal_group(group, user):
+    latest = group.get("latest") or {}
+    episodes = [
+        {
+            "key": f"{group.get('group_id')}-{index}",
+            "href": app_tags.media_url(ep["item"]) if ep.get("item") else "",
+            "episodeCode": _journal_episode_code(ep),
+            "title": ep.get("episode_title") or ep.get("title") or "",
+            "time": user_tags.user_time_format(ep.get("played_at_local"), user),
+            "runtimeMinutes": ep.get("runtime_minutes") or 0,
+            "score": _journal_score(ep, user),
+        }
+        for index, ep in enumerate(group.get("episodes") or [])
+    ]
+    return {
+        "key": group.get("group_id"),
+        "isGroup": True,
+        "mediaType": latest.get("media_type") or "tv",
+        "href": app_tags.media_url(latest["item"]) if latest.get("item") else "",
+        "image": _journal_image(latest),
+        "title": group.get("series_title") or "",
+        "episodeRange": group.get("episode_range"),
+        "time": user_tags.user_time_format(latest.get("played_at_local"), user),
+        "runtimeMinutes": group.get("total_runtime_minutes") or 0,
+        "count": group.get("count") or len(episodes),
+        "episodes": episodes,
+    }
+
+
+def _journal_presentation(row, user):
+    """Return the Activity Journal's days as JSON-safe shared presentation."""
+    days = []
+    for day in row.get("days") or []:
+        items = []
+        for index, item in enumerate(day.get("items") or []):
+            if item.get("is_group"):
+                items.append(_journal_group(item, user))
+            else:
+                items.append({
+                    "key": f"{day.get('day_key')}-{index}",
+                    "isGroup": False,
+                    **_journal_entry(item.get("entry") or {}, user),
+                })
+        days.append({
+            "key": day.get("day_key"),
+            "weekday": day.get("weekday") or "",
+            "dateLabel": day.get("date_display") or "",
+            "runtimeLabel": day.get("total_runtime_display") or "",
+            "items": items,
+        })
+    return {
+        "historyUrl": reverse("history"),
+        "labels": {
+            "viewHistory": _("View Full History"),
+            "episodes": _("episodes"),
+            "minutes": _("min"),
+            "rewatch": _("rewatch"),
+            "toggleEpisodes": _("Toggle episodes for"),
+        },
+        "days": days,
+    }
+
+
 def row_presentation(row, user, request=None):
     """Return one built Home row as the shared rail's model."""
+    if row.get("is_journal"):
+        loaded = row.get("loaded_count") or 0
+        return {
+            "rowId": row.get("row_id"),
+            "rowType": row.get("row_type") or "watch_history",
+            "kind": "journal",
+            "title": row.get("title"),
+            "titleMain": row.get("title_main"),
+            "titleDetail": row.get("title_detail"),
+            "url": row.get("url"),
+            "summary": row.get("summary"),
+            "items": [],
+            "total": loaded,
+            "loadedCount": loaded,
+            "journal": _journal_presentation(row, user),
+        }
     items = []
     for entry in row.get("items") or []:
         model = _entry_model(entry, row, user, request)

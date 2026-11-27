@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { HomeJournal } from './HomeJournal';
 import { MediaCard } from './MediaCard.jsx';
 import { Rail } from './Rail';
 import { createFetchGate } from './fetchGate.js';
@@ -581,7 +582,13 @@ export function HomeShelves({
   }, [applyRow, onRefreshCovers, pollIdsKey, pollReady, refreshDelayMs, refreshIntervalMs, unresolved]);
 
   function renderBuiltRows(rows, mediaType) {
-    return (rows || []).map(row => <View key={rowKey(row)}
+    return (rows || []).map(row => (row.kind === 'journal'
+      // A journal is a tall list of days, not a rail: its height would size
+      // every waiting shelf of its media type, so it is not remembered.
+      ? <HomeJournal key={rowKey(row)} row={row} palette={palette} onOpenLink={onOpenLink}
+        onOpenRowTitle={row.url && onOpenRowTitle && (canOpenRowTitle ? canOpenRowTitle(row.url) : true)
+          ? onOpenRowTitle : undefined} />
+      : <View key={rowKey(row)}
       onLayout={event => noteRowHeight(mediaType || row.mediaType, event.nativeEvent.layout.height)}>
       <RailRow row={effectiveRow(row)}
       labels={labels} palette={palette} readOnly={readOnly} itemWidth={itemWidth}
@@ -593,7 +600,7 @@ export function HomeShelves({
       onOpenCard={onOpenCard} onOpenLink={onOpenLink} onOpenRowTitle={onOpenRowTitle} canOpenRowTitle={canOpenRowTitle} onAction={onAction} onRate={onRate}
       onSortRow={onSortRow ? sortRow : undefined}
       onLoadMore={onLoadMore ? loadMore : undefined} />
-    </View>);
+    </View>));
   }
 
   function renderDeferredRow(group, id) {
