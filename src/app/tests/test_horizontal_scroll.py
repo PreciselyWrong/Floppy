@@ -46,7 +46,12 @@ class HorizontalScrollContractTests(SimpleTestCase):
         detail = self.read("templates/app/components/detail_secondary_content.html")
         row = self.read("templates/app/components/_scrollable_row.html")
 
-        self.assertIn("row=row rails_mount=True", home)
+        # The fork also passes each row's collapse key and grid template.
+        self.assertRegex(
+            home,
+            r'\{% include "app/components/_scrollable_row\.html" with row=row '
+            r"[^%]*rails_mount=True %\}",
+        )
         self.assertIn(
             'grid_template="app/components/home_grid.html" '
             'collapse_key="detail-recommendations-open" rails_mount=True',
