@@ -274,7 +274,11 @@ class TrackSplitTemplateTests(SimpleTestCase):
                     self.assertIn(f"{active}: true", html)
                     self.assertIn(f"{inactive}: false", html)
                     soup = BeautifulSoup(html, "html.parser")
-                    form = soup.select_one(f'[x-show="{active}"] #validation-fixture')
+                    # The dialogs sit in <template x-teleport>; soupsieve 4 does
+                    # not match inside template content, tree traversal does.
+                    dialog = soup.find(attrs={"x-show": active})
+                    self.assertIsNotNone(dialog)
+                    form = dialog.find(id="validation-fixture")
                     self.assertIsNotNone(form)
                     self.assertEqual(
                         form.parent.get("x-init"),

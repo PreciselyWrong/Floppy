@@ -44,6 +44,7 @@ MOVED = {
         match_corrections._move_relations,
         "ListRecommendation",
     ),
+    "users.HomePinnedItem.item": (match_corrections._move_relations, "HomePinnedItem"),
     "integrations.ExternalReference.corrected_item": (
         external_references.save_correction,
         "corrected_item",

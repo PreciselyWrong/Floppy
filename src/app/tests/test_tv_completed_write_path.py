@@ -371,7 +371,17 @@ class CompletedHistoryTests(CompletedShowTests):
             reverse("history_day_fragment", args=[day_key]), {"format": "json"},
         )
         self.assertEqual(response.status_code, 200)
-        return response.json()["day"]["entryCount"]
+        day = response.json()["day"]
+        self.assertEqual(day["entryCount"], len(day["entries"]))
+        # The fork folds consecutive episodes of a season into one card whose
+        # key lists every member, so count the episodes the cards carry.
+        group = "episode-group-"
+        return sum(
+            len(entry["key"].removeprefix(group).split("-"))
+            if entry["key"].startswith(group)
+            else 1
+            for entry in day["entries"]
+        )
 
     def _show_watched_on_the_day(self, per_season):
         tv = self._show(per_season)

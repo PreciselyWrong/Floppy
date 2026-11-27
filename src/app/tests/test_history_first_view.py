@@ -51,7 +51,9 @@ class HistoryFirstViewTests(TestCase):
         number = 0
         for day in range(DAYS):
             for _ in range(EPISODES_PER_DAY):
-                number += 1
+                # Every other episode: the fork folds consecutive episodes of a
+                # season into one card, and each entry here must stay a card.
+                number += 2
                 episode_item = Item.objects.create(
                     media_id="first-view-show",
                     source=Sources.TMDB.value,

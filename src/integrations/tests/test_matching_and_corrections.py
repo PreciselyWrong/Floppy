@@ -31,6 +31,7 @@ from integrations.match_corrections import (
 )
 from integrations.matching import split_title_year, unique_title_match
 from integrations.models import ExternalReference
+from users.models import HomePinnedItem
 
 
 class MatchingSafetyTests(TestCase):
@@ -181,6 +182,37 @@ class MatchCorrectionTests(TestCase):
         self.assertEqual(
             reference.review_status,
             ExternalReferenceReviewStatus.CORRECTED.value,
+        )
+
+    def test_movie_move_carries_the_home_pin_without_duplicating_it(self):
+        source = self._item("111", MediaTypes.MOVIE.value, "Wrong Movie")
+        destination = self._item("222", MediaTypes.MOVIE.value, "Right Movie")
+        other_source = self._item("333", MediaTypes.MOVIE.value, "Wrong Again")
+        for item in (source, other_source):
+            Movie.objects.create(
+                user=self.user, item=item, status=Status.COMPLETED.value, progress=1,
+            )
+        HomePinnedItem.objects.create(user=self.user, item=source)
+        HomePinnedItem.objects.create(user=self.other_user, item=source)
+        HomePinnedItem.objects.create(user=self.user, item=other_source)
+
+        with patch("app.models.Item.fetch_releases"):
+            for wrong in (source, other_source):
+                preview = preview_match_correction(self.user, wrong, destination)
+                apply_match_correction(
+                    self.user, wrong.pk, destination.pk, preview["token"],
+                )
+
+        self.assertEqual(
+            list(
+                HomePinnedItem.objects.filter(user=self.user).values_list(
+                    "item_id", flat=True,
+                ),
+            ),
+            [destination.pk],
+        )
+        self.assertTrue(
+            HomePinnedItem.objects.filter(user=self.other_user, item=source).exists(),
         )
 
     def _merge_progress(self, *, source_clock, destination_clock, source_newer):

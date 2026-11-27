@@ -541,7 +541,11 @@ class DetailPageTests(FloppyApiTestCase):
         other = self.client.get(path, **self.auth_headers2).json()["layout"]
         public = self.client.get(path, {"public_view": "1"}, **self.auth_headers).json()["layout"]
 
-        self.assertEqual(own, {"family": "media", "zones": saved})
+        # Zones the viewer never saved (the fork's ratings hero) keep their defaults.
+        self.assertEqual(
+            own,
+            {"family": "media", "zones": {**default_detail_layouts()["media"], **saved}},
+        )
         self.assertEqual(other["zones"], default_detail_layouts()["media"])
         self.assertEqual(public["zones"], default_detail_layouts()["media"])
 

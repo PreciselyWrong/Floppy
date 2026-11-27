@@ -9,6 +9,7 @@ from django.core.cache import cache
 from django.test import SimpleTestCase
 
 from users import home_screen
+from users.models import HomeScreenRowTypeChoices
 
 
 class HomeRowSingleFlightTests(SimpleTestCase):
@@ -16,7 +17,8 @@ class HomeRowSingleFlightTests(SimpleTestCase):
         cache.clear()
         self.addCleanup(cache.clear)
         self.user = SimpleNamespace(id=7)
-        self.row = SimpleNamespace(id=3)
+        # History rows bypass the cache, so the shared build is for any other row.
+        self.row = SimpleNamespace(id=3, row_type=HomeScreenRowTypeChoices.UP_NEXT)
 
     def _request(self, results):
         results.append(home_screen._cached_row_section(self.user, self.row, "movie", 14))
