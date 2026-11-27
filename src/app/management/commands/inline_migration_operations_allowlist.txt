@@ -2,6 +2,8 @@
 # Frozen: these files never change, and no new entry may be added.
 # New migrations import from app.migration_operations instead.
 # Checked by check_migration_hygiene --strict.
+# Entries follow the fork's migration graph: upstream files the fork never
+# shipped are absent, and the fork's own shipped inline copies are listed.
 src/app/migrations/0053_add_boardgame.py
 src/app/migrations/0055_boardgame_historicalboardgame_and_more.py
 src/app/migrations/0134_item_app_item_media_lookup_idx.py
@@ -16,40 +18,19 @@ src/app/migrations/0168_metadataproviderpreference_language.py
 src/app/migrations/0169_podcast_website_url.py
 src/app/migrations/0170_remove_item_app_item_source_valid_and_more.py
 src/app/migrations/0173_alter_item_source_add_plex.py
-src/app/migrations/0180_item_metadata_refreshed_at.py
-src/app/migrations/0181_item_provider_episode_count.py
-src/app/migrations/0183_person_profile_backfill_fail_count_and_more.py
-src/app/migrations/0186_episode_external_id.py
-src/app/migrations/0188_historicalepisode_status.py
-src/app/migrations/0196_statisticssyncstate_lease_token.py
-src/app/migrations/0203_reading_time.py
-src/app/migrations/0205_item_provider_franchise.py
-src/app/migrations/0207_metadata_backfill_terminal.py
-src/app/migrations/0208_videoplay_video_end_date_index.py
-src/app/migrations/0209_historical_music_podcast_user_end_index.py
-src/app/migrations/0210_episode_season_date_indexes.py
-src/app/migrations/0211_discover_activity_indexes.py
-src/app/migrations/0212_history_date_range_indexes.py
-src/app/migrations/0213_item_type_lookup_index.py
+src/app/migrations/0181_public_branding.py
+src/app/migrations/0185_rewatchcancellation_book_reading_time_and_more.py
 src/app/migrations/0216_reliable_sync_contract.py
 src/app/migrations/0217_podcastindex_source.py
 src/app/migrations/0220_item_narrators.py
 src/app/migrations/0222_playbackprogress_last_event_at.py
 src/app/migrations/0223_podcastepisode_description_podcastepisode_image.py
 src/app/migrations/0226_media_updated_at.py
+src/events/migrations/0016_event_events_event_datetime_idx.py
 src/integrations/migrations/0030_radarrinstance_sonarrinstance_and_more.py
 src/integrations/migrations/0032_plexaccount_section_settings.py
-src/integrations/migrations/0037_syncbinding_and_more.py
-src/integrations/migrations/0040_embyaccount_kodiaccount_and_more.py
-src/integrations/migrations/0041_integrationeventreceipt_binding_scope.py
-src/integrations/migrations/0042_cataloggrant.py
-src/integrations/migrations/0043_remoteaddon.py
-src/integrations/migrations/0044_integrationtoken_writable_list_ids.py
-src/integrations/migrations/0045_external_references.py
-src/integrations/migrations/0053_importchunkreceipt_importoverwritetarget_and_more.py
-src/integrations/migrations/0059_rating_sync.py
-src/integrations/migrations/0061_malaccount_planning_paused_filters.py
-src/integrations/migrations/0062_outbound_batch_operations.py
+src/integrations/migrations/0039_playtimesnapshot_ratingsyncedit_tmdbaccount_and_more.py
+src/integrations/migrations/0040_outboundstatedelivery_claimed_at_and_more.py
 src/lists/migrations/0004_customlistitem_list_item_id_and_more.py
 src/lists/migrations/0013_remove_customlistitem_lists_customlistitem_unique_list_item_id_and_more.py
 src/lists/migrations/0014_customlist_include_notes.py
@@ -88,18 +69,9 @@ src/users/migrations/0118_user_onboarding_selected_sources_and_more.py
 src/users/migrations/0119_user_onboarding_skipped_integrations_and_more.py
 src/users/migrations/0120_user_onboarding_connected_sources.py
 src/users/migrations/0123_user_logo_style_alter_user_date_format_and_more.py
-src/users/migrations/0132_user_appearance.py
-src/users/migrations/0133_user_book_metadata_source_default_and_more.py
-src/users/migrations/0133_user_playback_webhook_url.py
-src/users/migrations/0134_user_playback_webhook_secret.py
-src/users/migrations/0138_user_tv_auto_move_to_default_provider.py
-src/users/migrations/0140_user_seerr_request_settings.py
-src/users/migrations/0142_rating_scale_disabled.py
-src/users/migrations/0143_home_screen_all_media.py
-src/users/migrations/0150_user_group_scrobbled_anime.py
-src/users/migrations/0151_user_currency.py
-src/users/migrations/0153_home_up_next_row_type.py
+src/users/migrations/0151_branding_presentation.py
 src/users/migrations/0154_pinned_settings_providers.py
+src/users/migrations/0154_remove_homescreenrow_home_screen_row_row_type_valid_and_more.py
 src/users/migrations/0155_watchlist_import_options.py
 src/users/migrations/0156_clz_import_preferences.py
 src/users/migrations/0157_statistics_default_media_types.py
