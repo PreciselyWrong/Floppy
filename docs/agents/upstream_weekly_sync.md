@@ -15,9 +15,9 @@ Upstream publie une version `v*` chaque vendredi vers 3 h. La cible est la derni
    - `uv run --no-sync ruff check src`
    - `SECRET=test-only uv run --no-sync python src/manage.py makemigrations --check --dry-run`
    - migration complète sur une base SQLite vide (`FLOPPY_DATA_DIR=<dossier temporaire du scratchpad>`)
-   - `scripts/test.sh` (suite rapide complète)
+   - `SECRET=test-only scripts/test.sh` (suite rapide complète)
    - `npm run check:ui`, `npm run check:ui-architecture`, `npm run test:js-logic`, `npm run test:ui-render`
-   - `SECRET=test-only uv run --no-sync python src/manage.py floppy_preflight`
+   Le préflight ne se juge que sur Unraid (étape 10) : en local, Redis et la base ne tournent pas.
    Un test rouge se corrige à la racine. Ne jamais affaiblir un test, le sauter, ni retirer une fonction de la fork pour passer.
 7. **Commit.** Message `chore: sync custom with dannyvfilms/Floppy <tag>`, corrections éventuelles en commits séparés.
 8. **Publication.** Worktree de déploiement : `git worktree add -f .worktrees/custom-deploy custom` s'il n'existe pas (le `-f` contourne d'anciens worktrees Windows enregistrés sur `custom`). Dedans : `git merge --ff-only origin/custom`, `git merge --ff-only chore/sync-custom-<tag>`, puis `pwsh ./publish.ps1 -NonInteractive -Confirm`. Le script pousse `custom`, attend l'image GitHub Actions « Custom Docker Image », sauvegarde la base, remplace le conteneur et revient en arrière seul si la santé échoue. Jamais de `--force`.
