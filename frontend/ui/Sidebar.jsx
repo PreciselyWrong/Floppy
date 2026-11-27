@@ -7,6 +7,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { Brand } from './Brand';
 import { DropdownItem, DropdownMenu } from './DropdownMenu';
 import { Reveal } from './Reveal';
 
@@ -401,6 +402,7 @@ export function Sidebar({
   menuLayerProps = null,
   rowActions = 'always',
   showLogo = true,
+  brandPresentation,
   labels: labelOverrides,
   palette: paletteOverrides,
   style,
@@ -449,7 +451,12 @@ export function Sidebar({
   return <MenuLayerContext.Provider value={menuLayerProps}><View onLayout={event => setRootHeight(event.nativeEvent.layout.height)}
     style={[styles.root, { backgroundColor: palette.sidebar }, style]}>
     {showLogo ? <View style={[styles.header, { borderBottomColor: palette.border }]}>
-      {logo.src
+      {logo.brand
+        ? <View style={styles.brandSlot}>
+          <Brand brand={logo.brand} palette={palette} platformProps={logo.platformProps}
+            presentation={brandPresentation} onPress={() => onNavigate?.({ href: logo.brand.href })} />
+        </View>
+        : logo.src
         ? <Image accessible accessibilityLabel={logo.alt || labels.logo}
           resizeMode={logo.mono ? 'cover' : 'contain'} source={{ uri: logo.src }}
           style={logo.mono ? styles.logoMono : styles.logo} />
@@ -526,6 +533,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, minHeight: 0, flexDirection: 'column' },
   header: { height: 64, flexDirection: 'row', alignItems: 'center',
     paddingHorizontal: 24, borderBottomWidth: 1 },
+  brandSlot: { flex: 1, minWidth: 0, alignItems: 'center' },
   logo: { width: 118, height: 36 },
   logoMono: { width: 158, height: 36 },
   logoText: { fontSize: 20, fontWeight: '700', letterSpacing: 0.2 },

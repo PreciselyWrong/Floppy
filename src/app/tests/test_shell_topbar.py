@@ -54,3 +54,42 @@ class ShellTopbarTest(TestCase):
         self.assertFalse(props["showMenu"])
         self.assertEqual(props["signIn"]["href"], reverse("account_login"))
         self.assertIn("Sign In", html)
+
+    def test_public_shell_carries_the_published_branding(self):
+        """Signed-out pages hydrate the published wordmark, not the stock logo."""
+        from app.models import ApplicationSettings
+        from users.branding import DEFAULT_PUBLIC_BRANDING
+
+        stock = render_to_string(
+            "base_public.html", {"REGISTRATION": True, "user": AnonymousUser()}
+        )
+        self.assertIsNone(self.props(stock)["logo"]["brand"])
+
+        ApplicationSettings.objects.update_or_create(
+            pk=1,
+            defaults={
+                "public_branding": {
+                    **DEFAULT_PUBLIC_BRANDING,
+                    "logo_style": "text",
+                    "logo_text": "Media Shelf",
+                    "logo_text_font": "mono",
+                }
+            },
+        )
+        html = render_to_string(
+            "base_public.html", {"REGISTRATION": True, "user": AnonymousUser()}
+        )
+        brand = self.props(html)["logo"]["brand"]
+        self.assertEqual(brand["mode"], "text")
+        self.assertEqual(brand["text"], "Media Shelf")
+        self.assertEqual(brand["font"], "mono")
+
+    def test_signed_in_branding_follows_the_user_for_monochrome(self):
+        """The monochrome stock logo still flips without a custom brand."""
+        from app.templatetags.app_tags import _shell_logo
+
+        self.user.logo_style = "monochrome"
+        logo = _shell_logo(self.user)
+        self.assertTrue(logo["mono"])
+        self.assertIsNone(logo["brand"])
+        self.assertTrue(logo["src"].endswith("floppy-logo-white.png"))

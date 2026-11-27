@@ -13,6 +13,7 @@ from django.utils.translation import pgettext
 
 from app.icon_specs import ICON_DIR, file_icon, icon_spec, type_icon  # noqa: F401
 from app.templatetags import app_tags
+from users.branding import brand_logo_model
 
 PIN_KEYS = ["calendar", "collection", "custom", "history", "lists", "progress", "statistics", "tags"]
 SETTINGS_URLS = [
@@ -111,14 +112,16 @@ def sidebar_model(request, user, media_type):
         secondary_link("tags", _("Tags"), "tag_index", file_icon("tag")),
     ]
     settings_active = any(path == reverse(name) for name in SETTINGS_URLS)
-    mono = user.is_authenticated and user.logo_style == "monochrome"
+    branding = brand_logo_model(user)
+    mono = branding["mono"]
     return {
         "userId": str(user.pk),
         "pinsUrl": reverse("sidebar_pins"),
         "logo": {
             "src": static("img/floppy-logo-white.png" if mono else "img/floppy-logo.png"),
             "srcSet": None if mono else f'{static("img/floppy-logo.png")} 1x, {static("img/floppy-logo@2x.png")} 2x',
-            "mono": bool(mono),
+            "mono": mono,
+            "brand": branding["brand"],
         },
         "primary": primary,
         "secondary": secondary,

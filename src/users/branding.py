@@ -4,6 +4,7 @@ import re
 from io import BytesIO
 
 from django.core.exceptions import ValidationError
+from django.urls import reverse
 
 from users.appearance import parse_custom_theme
 from users.models import (
@@ -208,3 +209,47 @@ def brand_for_viewer(user):
         .first()
     )
     return validated_public_branding(stored)
+
+
+def brand_logo_model(user):
+    """Describe the logo for React shells, matching ``brand_logo.html``.
+
+    ``brand`` is None for the stock artwork (including a custom style without
+    an image), so shells keep their built-in logo in that case.
+    """
+    source = brand_for_viewer(user)
+
+    def field(key):
+        return source[key] if isinstance(source, dict) else getattr(source, key)
+
+    style = field("logo_style")
+    image = field("custom_logo_data")
+    mono = style == LogoStyleChoices.MONOCHROME
+    if style == LogoStyleChoices.CUSTOM and not image:
+        return {"mono": False, "brand": None}
+    if style not in {
+        LogoStyleChoices.TEXT,
+        LogoStyleChoices.CUSTOM,
+        LogoStyleChoices.HIDDEN,
+    }:
+        return {"mono": mono, "brand": None}
+    return {
+        "mono": False,
+        "brand": {
+            "mode": style,
+            "href": reverse("home"),
+            "label": "Floppy home",
+            "alt": (field("logo_text") or "Floppy")
+            if style == LogoStyleChoices.CUSTOM
+            else "Floppy",
+            "text": field("logo_text"),
+            "font": field("logo_text_font"),
+            "fill": field("logo_text_fill"),
+            "size": field("logo_text_size"),
+            "weight": field("logo_text_weight"),
+            "spacing": field("logo_text_spacing"),
+            "colorStart": field("logo_text_color_start"),
+            "colorEnd": field("logo_text_color_end"),
+            "image": image if style == LogoStyleChoices.CUSTOM else "",
+        },
+    }

@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { mountRoot } from '../settings/root';
+import { brandPresentation } from './mountBrandStyle';
 import { MobileNav, TopBar } from './Shell';
 import { rootStyle } from './rootStyle.web';
 
@@ -115,7 +116,10 @@ function ShellIsland({ host, props }) {
       showMenu={props.showMenu}
       showSearch={props.showSearch}
       search={props.showSearch ? <SearchSlot node={searchNode} /> : null}
-      logo={props.logo}
+      logo={props.logo?.brand
+        ? { ...props.logo, platformProps: { href: props.logo.brand.href } }
+        : props.logo}
+      brandPresentation={brandPresentation(props.logo?.brand, theme.palette)}
       logoText={props.logoText}
       signIn={props.signIn ? { ...props.signIn, platformProps: { href: props.signIn.href } } : null}
       light={theme.light}

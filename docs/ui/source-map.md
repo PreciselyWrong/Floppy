@@ -1549,6 +1549,7 @@ Track dialog layout restore: `TrackForm.jsx`, `TrackFormTabs.jsx`, `SelectField.
 - `frontend/ui/SelectField.jsx`
 - `frontend/ui/SetupGuide.jsx`
 - `frontend/ui/Shell.jsx`
+- `frontend/ui/Brand.jsx`
 - `frontend/ui/SmartRules.jsx`
 - `frontend/ui/StatisticsPreferences.jsx`
 - `frontend/ui/Spinner.jsx`
@@ -1631,6 +1632,7 @@ Track dialog layout restore: `TrackForm.jsx`, `TrackFormTabs.jsx`, `SelectField.
 - `frontend/ui/mountReleaseCalendar.jsx`
 - `frontend/ui/mountSearchResults.jsx`
 - `frontend/ui/mountShell.jsx`
+- `frontend/ui/mountBrandStyle.js`
 - `frontend/ui/mountStatisticsCharts.jsx`
 - `frontend/ui/mountStatisticsSections.jsx`
 - `frontend/ui/mountStatisticsSummary.jsx`
