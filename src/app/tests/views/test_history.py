@@ -1630,6 +1630,7 @@ class HistoryMonthViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "No matching activity")
         self.assertNotContains(response, "No watch history yet")
+        self.assertTrue(response.context["history_feed_props"]["model"]["filters"]["active"])
 
     def test_history_filter_controls_are_accessible_and_mobile_safe(self):
         template = (

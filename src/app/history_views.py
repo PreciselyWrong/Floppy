@@ -1273,6 +1273,8 @@ def _history_feed_labels():
         "retryDay": _("Retry day"),
         "noHistory": _("No watch history yet"),
         "noHistoryCopy": _("Start tracking movies and episodes to see them here."),
+        "noMatches": _("No matching activity"),
+        "noMatchesCopy": _("Try changing or clearing your filters."),
         "loadError": _("History could not be loaded."),
         "retry": _("Try again"),
         "loading": _("Loading history..."),
@@ -1381,6 +1383,7 @@ def _history_feed_filters(context):
         "genreAny": genre_any,
         "mode": mode,
         "activeCount": active_count,
+        "active": bool(active),
         "rangeLabel": range_label,
     }
 
@@ -2049,9 +2052,13 @@ def history(request):
         context["history_feed"] = _history_feed_model(request, context)
         if request.GET.get("format") == "json":
             return JsonResponse({"model": context["history_feed"]})
+        feed_labels = _history_feed_labels()
+        if context["history_feed"]["filters"]["active"]:
+            # A filtered page must not claim, even in its props, that history is empty.
+            del feed_labels["noHistory"], feed_labels["noHistoryCopy"]
         context["history_feed_props"] = {
             "model": context["history_feed"],
-            "labels": _history_feed_labels(),
+            "labels": feed_labels,
             "chrome": True,
             "baseUrl": request.path,
             "filterOptionsUrl": reverse("history_genres"),

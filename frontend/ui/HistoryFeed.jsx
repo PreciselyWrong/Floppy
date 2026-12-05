@@ -98,6 +98,8 @@ const DEFAULT_LABELS = {
   retryDay: 'Retry day',
   noHistory: 'No watch history yet',
   noHistoryCopy: 'Start tracking movies and episodes to see them here.',
+  noMatches: 'No matching activity',
+  noMatchesCopy: 'Try changing or clearing your filters.',
   loadError: 'History could not be loaded.',
   retry: 'Try again',
   loading: 'Loading history...',
@@ -707,6 +709,7 @@ export function HistoryState({ kind = 'empty', labels, palette, onRetry, onPress
   const content = {
     loading: { glyph: '◷', title: copy.loading, copy: '' },
     empty: { glyph: '◷', title: copy.noHistory, copy: copy.noHistoryCopy },
+    filtered: { glyph: '◷', title: copy.noMatches, copy: copy.noMatchesCopy },
     error: { glyph: '!', title: copy.loadError, copy: '' },
   }[kind] || { glyph: '◷', title: copy.noHistory, copy: copy.noHistoryCopy };
   const retry = kind === 'error' ? onRetry : onPress;
@@ -1054,7 +1057,7 @@ export function HistoryFeed({
       ? <HistoryState kind="loading" labels={copy} palette={colors} />
       : null}
     {!model.error && !model.loading && !days.length
-      ? <HistoryState kind="empty" labels={copy} palette={colors} onPress={onRetry} />
+      ? <HistoryState kind={filters.active ? 'filtered' : 'empty'} labels={copy} palette={colors} onPress={onRetry} />
       : null}
 
     {days.length ? (renderDays ? renderDays({ days, mode, display, palette: colors }) : <View style={[chrome && nav.monthLabel && display === 'list' && styles.listDaysBelowMonth, display === 'grid' && styles.days]}>{days.map(day => <HistoryDayGroup key={day.key} day={day} mode={mode} labels={copy}
