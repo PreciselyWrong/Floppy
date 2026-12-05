@@ -477,7 +477,7 @@ Status: `Legacy`
 
 `expo/app/screens/HomeScreen.jsx` → shared `HomeView` → `HomeShelves` → default shared `MediaCard`; native adapter retains `WindowedRail`, row-title destinations and authenticated Home transport. The Expo Home adapter uses the default shared `HomeShelves` / `MediaCard` presentation, without an extra Library grid host, top inset, per-card progress row or floating settings button. Home row title navigation, bounded row loading, sorting, artwork refresh, signed-in transport and windowed native rails remain. Deliberate platform difference: the owner-approved native shelf opens Detail from card actions; the web adapter retains its existing in-place actions and quick progress controls. Page ownership stays partial/coexisting; server fallbacks and retirement conditions are unchanged.
 - Render cost: `frontend/ui/HomeShelves.jsx` (`ShelfCard`, stable labels/palette/loadMore).
-- Activity Journal row: `src/app/home_presentation.py` (`_journal_presentation`, `kind: 'journal'`) → `frontend/ui/HomeShelves.jsx` → shared `frontend/ui/HomeJournal.jsx` (day headers, entries, collapsible binge groups), replacing `home_activity_journal.html` on the React path.
+- `frontend/ui/HomeJournal.jsx` (shared Activity Journal row: day headers, entries, collapsible binge groups; fed by `src/app/home_presentation.py` `_journal_presentation`, `kind: 'journal'`, through `frontend/ui/HomeShelves.jsx`, replacing `home_activity_journal.html` on the React path).
 
 Web Home retains its existing quick progress actions. Expo uses the reviewed shared shelf-card composition described above.
 
