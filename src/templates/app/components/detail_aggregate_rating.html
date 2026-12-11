@@ -7,14 +7,14 @@
           @click="breakdownOpen = !breakdownOpen"
           :aria-expanded="breakdownOpen.toString()"
           aria-haspopup="dialog"
-          class="inline-flex h-[1.875rem] min-w-0 items-center gap-0.5 overflow-hidden rounded-full border border-violet-400/20 bg-violet-500/[0.08] pl-0 pr-1.5 text-[12px] shadow-sm transition-colors duration-150 hover:border-violet-300/35 hover:bg-violet-500/[0.13] sm:h-8 sm:gap-2 sm:pr-3 sm:text-sm">
+          class="detail-aggregate-rating-card inline-flex h-[1.875rem] min-w-0 items-center gap-0.5 overflow-hidden rounded-full border border-violet-400/20 bg-violet-500/[0.08] pl-0 pr-1.5 text-[12px] shadow-sm transition-colors duration-150 hover:border-violet-300/35 hover:bg-violet-500/[0.13] sm:h-8 sm:gap-2 sm:pr-3 sm:text-sm">
     <span class="sr-only">Public rating</span>
-    <span class="-my-px -ml-px flex h-[1.875rem] w-[1.875rem] shrink-0 items-center justify-center rounded-full border border-violet-400/30 bg-violet-500/15 text-violet-200 sm:h-8 sm:w-8">
+    <span class="detail-aggregate-rating-card__icon -my-px -ml-px flex h-[1.875rem] w-[1.875rem] shrink-0 items-center justify-center rounded-full border border-violet-400/30 bg-violet-500/15 text-violet-200 sm:h-8 sm:w-8">
       {% include "app/icons/piechart.svg" with classes="h-3.5 w-3.5 sm:h-4 sm:w-4" %}
     </span>
-    <span class="font-semibold text-[var(--color-text)]">{{ aggregate_rating.rating }}</span>
-    <span class="text-[var(--color-text-muted)]">|</span>
-    <span class="whitespace-nowrap text-[var(--color-text-secondary)]">{{ aggregate_rating.total_votes|intcomma }} vote{{ aggregate_rating.total_votes|pluralize }}</span>
+    <span class="detail-aggregate-rating-card__score font-semibold text-[var(--color-text)]">{{ aggregate_rating.rating }}</span>
+    <span class="detail-aggregate-rating-card__separator text-[var(--color-text-muted)]">|</span>
+    <span class="detail-aggregate-rating-card__count whitespace-nowrap text-[var(--color-text-secondary)]">{{ aggregate_rating.total_votes|intcomma }} vote{{ aggregate_rating.total_votes|pluralize }}</span>
   </button>
 
   <div x-show="breakdownOpen"
