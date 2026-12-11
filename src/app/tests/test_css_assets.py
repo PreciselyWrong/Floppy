@@ -130,6 +130,9 @@ class PhoneLayoutCssContractTests(SimpleTestCase):
         "rating chips sit below the action row on phones": (
             r'"actions actions"\s+"chips chips"\s+"synopsis synopsis"'
         ),
+        "chip row clips its absolute screen-reader labels instead of widening the page": (
+            r"\.detail-score-card-row \{\s+position: relative;\s+overflow-x: auto;"
+        ),
         "chip row fades only on the side that has more to scroll to": (
             r"\.detail-score-card-row--fade-left \{\s+--row-fade-left: transparent"
         ),
