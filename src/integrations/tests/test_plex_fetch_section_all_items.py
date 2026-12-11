@@ -36,3 +36,20 @@ class FetchSectionAllItemsTests(TestCase):
         self.assertEqual(entries[0]["Guid"], [{"id": "tmdb://254013"}])
         mock_get.assert_called_once()
         self.assertEqual(mock_get.call_args.kwargs["params"]["includeGuids"], 1)
+
+    @patch("time.sleep")
+    @patch("integrations.plex.requests.get")
+    def test_successful_retry_returns_the_page(self, mock_get, _mock_sleep):
+        """A transient failure followed by a good response is a success."""
+        mock_get.side_effect = [
+            plex_api.RequestException("connection reset"),
+            self._response([{"ratingKey": "7"}]),
+        ]
+
+        entries, total = plex_api.fetch_section_all_items(
+            "token", "http://plex.example.com", "1"
+        )
+
+        self.assertEqual(total, 1)
+        self.assertEqual(entries[0]["ratingKey"], "7")
+        self.assertEqual(mock_get.call_count, 2)
