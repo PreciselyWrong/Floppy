@@ -5219,6 +5219,102 @@ def match_fix(request, item_id):
 
 
 @login_required
+def match_reference_fix(request, reference_id):
+    """Search and assign a TMDB title to an unmatched external reference."""
+    reference = get_object_or_404(
+        ExternalReference,
+        pk=reference_id,
+        user=request.user,
+    )
+    if reference.media_type == MediaTypes.MOVIE.value:
+        search_media_type = MediaTypes.MOVIE.value
+    elif reference.media_type in (MediaTypes.TV.value, MediaTypes.EPISODE.value):
+        search_media_type = MediaTypes.TV.value
+    else:
+        from django.http import Http404
+
+        raise Http404
+
+    provider = Sources.TMDB.value
+    provider_label = metadata_resolution.metadata_provider_label(provider)
+    metadata = reference.metadata or {}
+    default_query = str(
+        metadata.get("series_title") or metadata.get("title") or "",
+    ).strip()
+    query = request.GET.get("q", "").strip()
+    candidates = []
+    if query:
+        try:
+            candidates = services.search(
+                search_media_type,
+                query,
+                1,
+                source=provider,
+                user=request.user,
+            ).get("results", [])
+        except services.ProviderAPIError as error:
+            messages.error(
+                request,
+                gettext("Could not search %(provider)s: %(error)s")
+                % {"provider": provider_label, "error": error},
+            )
+
+    candidate_rows = _match_candidate_rows(candidates)
+
+    if request.method == "POST":
+        chosen = next(
+            (
+                row
+                for row in candidate_rows
+                if row["media_id"] == request.POST.get("destination_media_id")
+            ),
+            None,
+        )
+        destination = (
+            _match_destination_from_result(
+                chosen["result"],
+                search_media_type,
+                provider,
+            )
+            if chosen
+            else None
+        )
+        if destination is None:
+            messages.error(
+                request,
+                gettext("Choose a valid same-type destination."),
+            )
+        else:
+            reference.corrected_item = destination
+            reference.review_status = ExternalReferenceReviewStatus.CORRECTED.value
+            reference.decision_note = request.POST.get("note", "")[:500]
+            reference.save(
+                update_fields=[
+                    "corrected_item",
+                    "review_status",
+                    "decision_note",
+                    "updated_at",
+                ],
+            )
+            messages.success(
+                request,
+                gettext("Match saved. Future imports will use %(title)s.")
+                % {"title": destination.title},
+            )
+            return redirect("provider_activity")
+
+    context = {
+        "reference": reference,
+        "search_media_type": search_media_type,
+        "query": query or default_query,
+        "searched": bool(query),
+        "candidates": candidate_rows,
+        "provider_label": provider_label,
+    }
+    return render(request, "integrations/match_reference_fix.html", context)
+
+
+@login_required
 @require_POST
 def match_reference_status(request, reference_id, status):
     """Ignore or restore one user-scoped external reference."""

@@ -1297,20 +1297,41 @@ class PlexHistoryImporter:
     ):
         """Persist a stable Plex identity without changing a saved decision."""
         identities = []
-        identity = external_references.plex_identity(
-            metadata,
-            show=media_type == MediaTypes.TV.value,
-        )
-        if identity:
-            identities.append((identity, media_type))
         if media_type == MediaTypes.EPISODE.value:
             episode_identity = external_references.plex_identity(metadata)
-            if episode_identity:
-                identities.append((episode_identity, media_type))
             show_identity = external_references.plex_identity(metadata, show=True)
+            episode_metadata = external_references.plex_reference_metadata(
+                metadata,
+                show=False,
+            )
+            show_metadata = external_references.plex_reference_metadata(
+                metadata,
+                show=True,
+            )
+            if episode_identity and not (
+                needs_review and matched_item is None and show_identity
+            ):
+                identities.append((episode_identity, media_type, episode_metadata))
             if show_identity:
-                identities.append((show_identity, MediaTypes.TV.value))
-        for (namespace, identity), identity_type in identities:
+                identities.append((show_identity, MediaTypes.TV.value, show_metadata))
+        else:
+            is_show = media_type == MediaTypes.TV.value
+            identity = external_references.plex_identity(
+                metadata,
+                show=is_show,
+            )
+            if identity:
+                identities.append(
+                    (
+                        identity,
+                        media_type,
+                        external_references.plex_reference_metadata(
+                            metadata,
+                            show=is_show,
+                        ),
+                    ),
+                )
+        for (namespace, identity), identity_type, ref_metadata in identities:
             external_references.save_observation(
                 self.user,
                 "plex",
@@ -1319,7 +1340,7 @@ class PlexHistoryImporter:
                 identity,
                 identity_type,
                 matched_item=matched_item,
-                metadata=metadata,
+                metadata=ref_metadata,
                 needs_review=needs_review,
             )
 
@@ -1384,7 +1405,10 @@ class PlexHistoryImporter:
                         *show_identity,
                         MediaTypes.TV.value,
                         matched_item=show_item,
-                        metadata=metadata,
+                        metadata=external_references.plex_reference_metadata(
+                            metadata,
+                            show=True,
+                        ),
                     )
         self._pending_external_references.clear()
 
