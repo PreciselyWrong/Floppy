@@ -1661,6 +1661,7 @@ Track dialog layout restore: `TrackForm.jsx`, `TrackFormTabs.jsx`, `SelectField.
 - `frontend/ui/mountReleaseCalendar.jsx`
 - `frontend/ui/mountSearchResults.jsx`
 - `frontend/ui/mountShell.jsx`
+- `src/templates/base.html` (phone tab bar `data-mobile-bottom-nav`, `main` bottom padding and lifted floating controls)
 - `frontend/ui/mountBrandStyle.js`
 - `frontend/ui/mountStatisticsCharts.jsx`
 - `frontend/ui/mountStatisticsSections.jsx`

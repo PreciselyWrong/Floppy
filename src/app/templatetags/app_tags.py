@@ -2585,7 +2585,6 @@ def shell_topbar_react(context, public=False):
             "id": f"shell-{uuid4().hex[:8]}",
             "props": {
                 "variant": "public",
-                "showMenu": False,
                 "showSearch": False,
                 "themeToggle": False,
                 "logo": _shell_logo(user),
@@ -2610,7 +2609,6 @@ def shell_topbar_react(context, public=False):
         "id": f"shell-{uuid4().hex[:8]}",
         "props": {
             "variant": "app",
-            "showMenu": not public_view,
             "showSearch": not public_view,
             "themeToggle": bool(
                 user
@@ -2640,7 +2638,6 @@ def _shell_logo(user):
 
 def _shell_labels():
     return {
-        "menu": str(_("Toggle navigation menu")),
         "closeMenu": str(_("Close navigation menu")),
         "navigation": str(_("Navigation")),
         "toggleTheme": str(_("Toggle theme")),

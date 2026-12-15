@@ -72,6 +72,14 @@ function ShellIsland({ host, props }) {
   const [theme, setTheme] = useState(readTheme);
   const searchNode = useRef(host.querySelector('[data-global-search-root]')).current;
 
+  // The phone menu is the bottom tab bar in base.html, which broadcasts the same event
+  // this island listens to, so the drawer state stays in one place.
+  useEffect(() => {
+    const sync = event => setOpen(Boolean(event.detail?.open));
+    window.addEventListener('floppy:mobile-menu', sync);
+    return () => window.removeEventListener('floppy:mobile-menu', sync);
+  }, []);
+
   useEffect(() => {
     const update = () => setTheme(readTheme());
     update();
@@ -112,9 +120,7 @@ function ShellIsland({ host, props }) {
   return <React.Fragment>
     <TopBar
       variant={props.variant}
-      menuOpen={open}
-      onToggleMenu={() => setOpen(value => !value)}
-      showMenu={props.showMenu}
+      showMenu={false}
       showSearch={props.showSearch}
       search={props.showSearch ? <SearchSlot node={searchNode} /> : null}
       logo={props.logo?.brand
