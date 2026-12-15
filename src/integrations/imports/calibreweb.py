@@ -21,6 +21,7 @@ import contextvars
 import json
 import logging
 import re
+import unicodedata
 from http import HTTPStatus
 from urllib.parse import urlsplit
 
@@ -66,6 +67,8 @@ ISBN13_LENGTH = 13
 CALIBRE_STATUS_FINISHED = 1
 CALIBRE_STATUS_IN_PROGRESS = 2
 REMOTE_STATE_PARTS = 2
+SUBTITLE_DELIMITERS = (":", " - ", " \u2013 ", " \u2014 ", " (", " [")
+STRICT_TITLE_MATCH_THRESHOLD = 0.85
 
 _CSRF_INPUT_RE = re.compile(
     r"""<input[^>]+name=["']csrf_token["'][^>]+value=["']([^"']+)["']"""
@@ -224,14 +227,39 @@ def _parse_read_status(row: dict) -> str:
     return Status.PLANNING.value
 
 
+def _isbn_keys(value: str) -> set[str]:
+    """Return canonical ISBN match keys (exact + 9-digit core for ISBN-10/13)."""
+    cleaned = clean_isbn(value)
+    if not cleaned:
+        return set()
+    keys = {cleaned}
+    if len(cleaned) == ISBN13_LENGTH and cleaned.startswith("978"):
+        keys.add(cleaned[3:12])
+    elif len(cleaned) == ISBN10_LENGTH:
+        keys.add(cleaned[:9])
+    return keys
+
+
+def _flip_last_first(name: str) -> str:
+    """Convert Calibre's ``Last, First`` author format to ``First Last``."""
+    if "," in name:
+        parts = [p.strip() for p in name.split(",", 1)]
+        if parts[0] and parts[1]:
+            return f"{parts[1]} {parts[0]}"
+    return name
+
+
 def _parse_authors(row: dict) -> list[str]:
     """Return a clean list of author names from a Calibre-Web row."""
     raw = row.get("authors")
     if not raw:
         return []
-    if isinstance(raw, list):
-        return [str(a).strip() for a in raw if str(a).strip()]
-    return [part.strip() for part in str(raw).split(" & ") if part.strip()]
+    raw_list = (
+        [str(a).strip() for a in raw if str(a).strip()]
+        if isinstance(raw, list)
+        else [part.strip() for part in str(raw).split(" & ") if part.strip()]
+    )
+    return [_flip_last_first(author) for author in raw_list]
 
 
 def _parse_isbn(row: dict) -> str:
@@ -597,10 +625,120 @@ class CalibreWebImporter(ReadingServerImporter):
             update_fields.append("remote_book_id")
         retry_on_lock(lambda: link.save(update_fields=update_fields))
 
+    def _build_library_index(self):
+        """Index all existing Book and CollectionEntry book items for this user."""
+        items_by_id = {}
+        for book in app.models.Book.objects.filter(user=self.user).select_related("item"):
+            items_by_id[book.item_id] = book.item
+        for entry in (
+            CollectionEntry.objects.filter(
+                user=self.user, item__media_type=MediaTypes.BOOK.value
+            )
+            .select_related("item")
+        ):
+            items_by_id.setdefault(entry.item_id, entry.item)
+        return list(items_by_id.values())
+
+    def _normalize_name(self, value):
+        """Fold accents (NFKD) before stripping punctuation so French titles match."""
+        text = str(value or "").replace("œ", "oe").replace("Œ", "oe").replace("æ", "ae").replace("Æ", "ae")
+        folded = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+        normalized = re.sub(r"[^a-z0-9]+", " ", folded.lower())
+        return re.sub(r"\s+", " ", normalized).strip()
+
+    def _strip_subtitle(self, value: str) -> str:
+        text = str(value or "").strip()
+        for delim in SUBTITLE_DELIMITERS:
+            if delim in text:
+                head = text.split(delim, 1)[0].strip()
+                if head:
+                    return head
+        return text
+
+    def _titles_match(self, left, right):
+        """Match exact, subtitle-stripped, or high-similarity titles without merging sequels."""
+        left_n = self._normalize_name(left)
+        right_n = self._normalize_name(right)
+        if not left_n or not right_n:
+            return False
+        if left_n == right_n:
+            return True
+        left_base = self._normalize_name(self._strip_subtitle(left))
+        right_base = self._normalize_name(self._strip_subtitle(right))
+        if left_base and right_base and left_base == right_base:
+            return True
+        return self._title_similarity(left, right) >= STRICT_TITLE_MATCH_THRESHOLD
+
+    def _authors_overlap(self, target_authors, provider_authors):
+        """Match authors across ``First Last`` and ``Last, First`` conventions."""
+        target = {
+            self._normalize_name(_flip_last_first(a)) for a in target_authors if a
+        }
+        provider = {
+            self._normalize_name(_flip_last_first(a)) for a in provider_authors if a
+        }
+        target.discard("")
+        provider.discard("")
+        if not target or not provider:
+            return False
+        if target & provider:
+            return True
+        for left in target:
+            left_tokens = set(left.split())
+            for right in provider:
+                right_tokens = set(right.split())
+                if left in right or right in left:
+                    return True
+                if left_tokens and left_tokens == right_tokens:
+                    return True
+                if left.split()[-1] == right.split()[-1]:
+                    return True
+        return False
+
+    def _find_library_item_by_isbn(self, isbn: str):
+        target_keys = _isbn_keys(isbn)
+        if not target_keys:
+            return None
+        for item in self._library_items:
+            item_keys = set()
+            for value in item.isbn or []:
+                item_keys.update(_isbn_keys(value))
+            if target_keys & item_keys:
+                return item
+        return None
+
+    def _find_existing_library_item(self, title, authors):
+        """Match against title, original_title, and localized_title of existing books."""
+        weak = None
+        for item in getattr(self, "_library_items", []):
+            candidate_titles = [
+                t
+                for t in (
+                    item.title,
+                    getattr(item, "original_title", None),
+                    getattr(item, "localized_title", None),
+                )
+                if t
+            ]
+            if not any(self._titles_match(title, ct) for ct in candidate_titles):
+                continue
+            verdict = self._classify_authors(authors, item.authors or [])
+            if verdict == "match":
+                return item
+            if verdict == "unknown" and weak is None:
+                weak = item
+        return weak
+
     def _resolve_book(self, row, title):
-        """Match Hardcover / Open Library first, then fall back to local CWA item."""
+        """Match existing library first, then Hardcover / Open Library, then local CWA item."""
         authors = _parse_authors(row)
         isbn = _parse_isbn(row)
+
+        existing = self._find_library_item_by_isbn(isbn) or self._find_existing_library_item(
+            title, authors
+        )
+        if existing:
+            return existing
 
         try:
             if isbn and self.account.create_missing and self.enable_provider_enrichment:
@@ -634,10 +772,9 @@ class CalibreWebImporter(ReadingServerImporter):
 
     def _resolve_by_isbn(self, title, authors, isbn):
         """Match existing library first, then query Hardcover / Open Library by ISBN."""
-        for item in self._library_items:
-            if isbn in {clean_isbn(value) for value in item.isbn or []}:
-                return item
-        existing = self._find_existing_library_item(title, authors)
+        existing = self._find_library_item_by_isbn(isbn) or self._find_existing_library_item(
+            title, authors
+        )
         if existing:
             return existing
         resolved = self._provider_edition(isbn) or BookResolver({}).resolve(
@@ -648,6 +785,16 @@ class CalibreWebImporter(ReadingServerImporter):
         if not resolved:
             return None
         source, media_id, metadata = resolved
+        # If the provider resolved a localized/original title that already exists in
+        # the user's library (e.g. English Hardcover vs French CWA edition), reuse it.
+        provider_title = metadata.get("title") or ""
+        provider_authors = self._extract_provider_authors(metadata)
+        if provider_title:
+            already = self._find_existing_library_item(
+                provider_title, provider_authors or authors
+            )
+            if already:
+                return already
         return self._upsert_provider_item(source, str(media_id), title, metadata)
 
     def _provider_edition(self, isbn):

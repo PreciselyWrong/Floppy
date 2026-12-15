@@ -337,6 +337,101 @@ class CalibreWebImporterTests(TestCase):
         book.refresh_from_db()
         self.assertEqual(book.score, Decimal("8.7"))
 
+    def test_matches_existing_library_book_with_accents_last_first_author_and_isbn10_13(self):
+        existing_item = Item.objects.create(
+            media_id="hc-100",
+            source=Sources.HARDCOVER.value,
+            media_type=MediaTypes.BOOK.value,
+            library_media_type=MediaTypes.BOOK.value,
+            title="L'Etranger",
+            authors=["Albert Camus"],
+            isbn=["2070360024"],  # ISBN-10
+        )
+        Book.objects.create(
+            user=self.user,
+            item=existing_item,
+            status=Status.COMPLETED.value,
+        )
+        # CWA has accented title, "Last, First" author, and ISBN-13 matching the ISBN-10
+        row = _cwa_row(
+            99,
+            title="L'Étranger",
+            authors="Camus, Albert",
+            identifiers="isbn:9782070360024",
+            read_status=True,
+            ratings="9",
+        )
+        with patch.object(
+            calibreweb.CalibreWebClient,
+            "iter_books",
+            return_value=[(row, 1)],
+        ):
+            calibreweb.importer(None, self.user, "new")
+
+        # Must link to existing item and NOT create a duplicate Book
+        self.assertEqual(Book.objects.filter(user=self.user).count(), 1)
+        link = CalibreWebBookLink.objects.get(user=self.user, remote_book_id=99)
+        self.assertEqual(link.item_id, existing_item.id)
+
+    def test_does_not_falsely_merge_sequel_sharing_prefix(self):
+        dune = Item.objects.create(
+            media_id="hc-dune",
+            source=Sources.HARDCOVER.value,
+            media_type=MediaTypes.BOOK.value,
+            library_media_type=MediaTypes.BOOK.value,
+            title="Dune",
+            authors=["Frank Herbert"],
+        )
+        Book.objects.create(user=self.user, item=dune, status=Status.COMPLETED.value)
+
+        row = _cwa_row(
+            101,
+            title="Dune Messiah",
+            authors="Herbert, Frank",
+            read_status=False,
+        )
+        with patch.object(
+            calibreweb.CalibreWebClient,
+            "iter_books",
+            return_value=[(row, 1)],
+        ):
+            calibreweb.importer(None, self.user, "new")
+
+        self.assertEqual(Book.objects.filter(user=self.user).count(), 2)
+        link = CalibreWebBookLink.objects.get(user=self.user, remote_book_id=101)
+        self.assertNotEqual(link.item_id, dune.id)
+
+    def test_matches_existing_book_when_author_is_last_comma_first_without_isbn(self):
+        existing_item = Item.objects.create(
+            media_id="hc-200",
+            source=Sources.HARDCOVER.value,
+            media_type=MediaTypes.BOOK.value,
+            library_media_type=MediaTypes.BOOK.value,
+            title="Les Misérables",
+            authors=["Victor Hugo"],
+        )
+        Book.objects.create(
+            user=self.user,
+            item=existing_item,
+            status=Status.COMPLETED.value,
+        )
+        row = _cwa_row(
+            102,
+            title="Les Miserables",
+            authors="Hugo, Victor",
+            read_status=True,
+        )
+        with patch.object(
+            calibreweb.CalibreWebClient,
+            "iter_books",
+            return_value=[(row, 1)],
+        ):
+            calibreweb.importer(None, self.user, "new")
+
+        self.assertEqual(Book.objects.filter(user=self.user).count(), 1)
+        link = CalibreWebBookLink.objects.get(user=self.user, remote_book_id=102)
+        self.assertEqual(link.item_id, existing_item.id)
+
     def test_sync_to_calibreweb_disabled_does_not_enqueue_push(self):
         self.account.sync_to_calibreweb = False
         self.account.save(update_fields=["sync_to_calibreweb"])
