@@ -635,14 +635,32 @@ class CalibreWebImporterTests(TestCase):
         book = Book.objects.get(user=self.user)
         self.assertEqual(book.progress, 55)  # no page count: progress is the percent
 
-    def test_kobo_progress_is_not_fetched_for_unread_or_finished_books(self):
-        rows = [
-            _cwa_row(1, title="Dune", read_status=False, uuid="u-1"),
-            _cwa_row(2, title="Hyperion", read_status=True, uuid="u-2"),
-        ]
+    def test_kobo_progress_is_not_fetched_for_finished_books(self):
+        rows = [_cwa_row(2, title="Hyperion", read_status=True, uuid="u-2")]
         mock_progress = self._sync_with_kobo(rows, {})
 
         mock_progress.assert_not_called()
+
+    def test_book_started_on_kobo_becomes_in_progress_although_listbooks_says_unread(self):
+        rows = [
+            _cwa_row(1, title="Abaddon's Gate", read_status=False, uuid="u-1"),
+            _cwa_row(2, title="Dune", read_status=False, uuid="u-2"),
+        ]
+        self._sync_with_kobo(rows, {"u-1": 22, "u-2": None})
+
+        books = {b.item.title: b for b in Book.objects.filter(user=self.user).select_related("item")}
+        self.assertEqual(books["Abaddon's Gate"].status, Status.IN_PROGRESS.value)
+        self.assertEqual(books["Abaddon's Gate"].progress, 22)
+        self.assertEqual(books["Dune"].status, Status.PLANNING.value)
+        link = CalibreWebBookLink.objects.get(user=self.user, remote_book_id=2)
+        self.assertEqual(link.remote_state, f'["{Status.PLANNING.value}",null]')
+
+    def test_parse_progress_percent_reading_states(self):
+        parse = calibreweb._parse_progress_percent
+        self.assertEqual(parse([{"StatusInfo": {"Status": "Reading"}, "CurrentBookmark": {}}]), 0)
+        self.assertEqual(parse([{"StatusInfo": {"Status": "ReadyToRead"}, "CurrentBookmark": {"ProgressPercent": 40}}]), 40)
+        self.assertIsNone(parse([{"StatusInfo": {"Status": "ReadyToRead"}, "CurrentBookmark": {}}]))
+        self.assertIsNone(parse([{"StatusInfo": {"Status": "Finished"}, "CurrentBookmark": {"ProgressPercent": 100}}]))
 
     def test_without_kobo_token_status_sync_is_unchanged(self):
         row = _cwa_row(5, title="Apex", read_status=2, uuid="u-apex")
