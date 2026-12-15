@@ -157,6 +157,45 @@ class CalibreWebClientTests(TestCase):
         self.assertEqual(payloads[0], {"pk": [42], "value": "4.5", "multi": "False"})
         self.assertEqual(payloads[1], {"pk": [42], "value": "", "multi": "False"})
 
+    def test_get_kobo_progress_reads_current_bookmark(self):
+        calls = []
+
+        def fake_request(method, url, **kwargs):
+            calls.append((method, url, kwargs))
+            return _response(
+                [{"CurrentBookmark": {"ProgressPercent": 42.6}, "StatusInfo": {"Status": "Reading"}}],
+                url=url,
+            )
+
+        with patch.object(calibreweb, "_send_session_request", side_effect=fake_request):
+            client = calibreweb.CalibreWebClient("https://cwa.local", "alice", "secret")
+            percent = client.get_kobo_progress("tok", "uuid-1")
+
+        self.assertEqual(percent, 43)
+        self.assertEqual(calls[0][1], "https://cwa.local/kobo/tok/v1/library/uuid-1/state")
+        self.assertFalse(calls[0][2]["allow_redirects"])
+
+    def test_get_kobo_progress_without_bookmark_or_with_bad_token(self):
+        responses = iter([
+            _response([{"CurrentBookmark": {}}]),
+            _response(status_code=302),
+            _response(status_code=401),
+        ])
+        with patch.object(calibreweb, "_send_session_request", side_effect=lambda *a, **k: next(responses)):
+            client = calibreweb.CalibreWebClient("https://cwa.local", "alice", "secret")
+            self.assertIsNone(client.get_kobo_progress("tok", "u"))
+            self.assertIsNone(client.get_kobo_progress("tok", "u"))
+            with self.assertRaises(ConnectionAuthError):
+                client.get_kobo_progress("tok", "u")
+
+    def test_kobo_token_from_input_accepts_url_or_token(self):
+        self.assertEqual(
+            calibreweb.kobo_token_from_input("https://cwa.local/kobo/abc123/"),
+            "abc123",
+        )
+        self.assertEqual(calibreweb.kobo_token_from_input(" abc123 "), "abc123")
+        self.assertEqual(calibreweb.kobo_token_from_input(""), "")
+
     def test_login_follows_302_redirect_as_get_not_post(self):
         """POST /login returning 302 Location: / must follow with GET /, not POST / (405)."""
         seen = []
@@ -556,6 +595,88 @@ class CalibreWebImporterTests(TestCase):
         self.assertEqual(Book.objects.filter(user=self.user).count(), 1)
         self.assertEqual(CalibreWebBookLink.objects.get(user=self.user).item_id, item.id)
 
+    def _sync_with_kobo(self, rows, progress):
+        self.account.kobo_token = helpers.encrypt("kobotok")
+        self.account.save()
+        with (
+            patch.object(
+                calibreweb.CalibreWebClient,
+                "iter_books",
+                return_value=[(row, len(rows)) for row in rows],
+            ),
+            patch.object(
+                calibreweb.CalibreWebClient,
+                "get_kobo_progress",
+                side_effect=lambda token, uuid: progress[uuid],
+            ) as mock_progress,
+            patch("integrations.tasks.sync_calibreweb_book.delay"),
+        ):
+            calibreweb.importer(None, self.user, "new")
+        return mock_progress
+
+    def test_kobo_progress_sets_pages_of_book_in_progress(self):
+        item, book = self._library_book("Apex", status=Status.IN_PROGRESS.value, authors=("Ramez Naam",))
+        item.number_of_pages = 400
+        item.save()
+        row = _cwa_row(5, title="Apex", authors="Ramez Naam", read_status=2, uuid="u-apex")
+
+        mock_progress = self._sync_with_kobo([row], {"u-apex": 37})
+
+        mock_progress.assert_called_once_with("kobotok", "u-apex")
+        book.refresh_from_db()
+        self.assertEqual(book.status, Status.IN_PROGRESS.value)
+        self.assertEqual(book.progress, 148)
+
+    def test_kobo_progress_change_alone_triggers_update(self):
+        row = _cwa_row(5, title="Apex", authors="Ramez Naam", read_status=2, uuid="u-apex")
+        self._sync_with_kobo([row], {"u-apex": 10})
+        self._sync_with_kobo([row], {"u-apex": 55})
+
+        book = Book.objects.get(user=self.user)
+        self.assertEqual(book.progress, 55)  # no page count: progress is the percent
+
+    def test_kobo_progress_is_not_fetched_for_unread_or_finished_books(self):
+        rows = [
+            _cwa_row(1, title="Dune", read_status=False, uuid="u-1"),
+            _cwa_row(2, title="Hyperion", read_status=True, uuid="u-2"),
+        ]
+        mock_progress = self._sync_with_kobo(rows, {})
+
+        mock_progress.assert_not_called()
+
+    def test_without_kobo_token_status_sync_is_unchanged(self):
+        row = _cwa_row(5, title="Apex", read_status=2, uuid="u-apex")
+        with (
+            patch.object(calibreweb.CalibreWebClient, "iter_books", return_value=[(row, 1)]),
+            patch.object(calibreweb.CalibreWebClient, "get_kobo_progress") as mock_progress,
+        ):
+            calibreweb.importer(None, self.user, "new")
+
+        mock_progress.assert_not_called()
+        link = CalibreWebBookLink.objects.get(user=self.user)
+        self.assertEqual(link.remote_state, '["in_progress",null]'.replace("in_progress", Status.IN_PROGRESS.value))
+
+    def test_rejected_kobo_token_warns_once_and_keeps_syncing(self):
+        rows = [
+            _cwa_row(1, title="Apex", read_status=2, uuid="u-1"),
+            _cwa_row(2, title="Nexus", read_status=2, uuid="u-2"),
+        ]
+        self.account.kobo_token = helpers.encrypt("bad")
+        self.account.save()
+        with (
+            patch.object(calibreweb.CalibreWebClient, "iter_books", return_value=[(r, 2) for r in rows]),
+            patch.object(
+                calibreweb.CalibreWebClient,
+                "get_kobo_progress",
+                side_effect=ConnectionAuthError("nope"),
+            ) as mock_progress,
+        ):
+            counts, warnings = calibreweb.importer(None, self.user, "new")
+
+        self.assertEqual(mock_progress.call_count, 1)
+        self.assertIn("Kobo sync token", warnings)
+        self.assertEqual(counts["book"], 2)
+
     def test_sync_to_calibreweb_disabled_does_not_enqueue_push(self):
         self.account.sync_to_calibreweb = False
         self.account.save(update_fields=["sync_to_calibreweb"])
@@ -603,6 +724,7 @@ class CalibreWebViewTests(TestCase):
                     "password": "secret",
                     "sync_interval_minutes": "30",
                     "sync_to_calibreweb": "on",
+                    "kobo_token": "https://cwa.local/kobo/kobo42",
                 },
             )
 
@@ -612,6 +734,7 @@ class CalibreWebViewTests(TestCase):
         self.assertEqual(helpers.decrypt(account.api_key), "secret")
         self.assertEqual(account.sync_interval_minutes, 30)
         self.assertTrue(account.sync_to_calibreweb)
+        self.assertEqual(helpers.decrypt(account.kobo_token), "kobo42")
         mock_import.assert_called_once_with(user_id=self.user.id, mode="new")
         self.assertTrue(
             PeriodicTask.objects.filter(
