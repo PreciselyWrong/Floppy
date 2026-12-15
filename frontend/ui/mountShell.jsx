@@ -7,7 +7,8 @@ import { rootStyle } from './rootStyle.web';
 
 const THEME_CLASSES = [
   'light', 'dark', 'catppuccin_mocha', 'dracula', 'nord', 'gruvbox',
-  'oled', 'glass', 'plex', 'projector', 'video_store', 'custom',
+  'oled', 'glass', 'graphite', 'aurora', 'midnight_emerald', 'rose_pine',
+  'plex', 'projector', 'video_store', 'custom',
 ];
 
 const canvas = document.createElement('canvas');

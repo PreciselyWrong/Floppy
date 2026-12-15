@@ -85,10 +85,58 @@ class ThemeTokenContractTests(SimpleTestCase):
             "gruvbox",
             "oled",
             "plex",
+            "graphite",
+            "aurora",
+            "midnight_emerald",
+            "rose_pine",
         }
 
         self.assertLessEqual(expected, set(THEME_PRESETS))
         self.assertEqual(set(THEME_PRESETS), set(ThemeChoices.values))
+
+    def test_modern_dark_themes_define_swatches_and_distinct_hover_dim(self):
+        """Every new modern theme has a swatch, dark color-scheme and visible sidebar hover."""
+        css = Path(settings.BASE_DIR, "static", "css", "input.css").read_text(
+            encoding="utf-8"
+        )
+        for theme in ("graphite", "aurora", "midnight_emerald", "rose_pine"):
+            with self.subTest(theme=theme):
+                self.assertIn(f".theme-swatch-{theme}", css)
+                block = re.search(
+                    rf"html\.{theme}\s*\{{(?P<body>.*?)\n\}}", css, re.DOTALL
+                )
+                self.assertIsNotNone(block, theme)
+                body = block.group("body")
+                self.assertIn("color-scheme: dark;", body)
+                sidebar = re.search(r"--color-sidebar:\s*([^;]+);", body)
+                hover_dim = re.search(r"--color-hover-dim:\s*([^;]+);", body)
+                self.assertIsNotNone(sidebar, f"{theme}: --color-sidebar")
+                self.assertIsNotNone(hover_dim, f"{theme}: --color-hover-dim")
+                self.assertNotEqual(
+                    sidebar.group(1).strip().lower(),
+                    hover_dim.group(1).strip().lower(),
+                    f"{theme}: --color-hover-dim must differ from --color-sidebar",
+                )
+
+    def test_aurora_theme_reuses_translucent_surface_and_card_safety_rules(self):
+        """Aurora glass shares glassmorphism rules while keeping cards unblurred and menus solid."""
+        css = Path(settings.BASE_DIR, "static", "css", "input.css").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            'html:is(.glass, .aurora, .custom) [class*="bg-[var(--color-surface)]"]',
+            css,
+        )
+        self.assertIn(
+            "html:is(.glass, .aurora, .custom) :is(.media-card, .search-result-card, .search-result-card-square)",
+            css,
+        )
+        self.assertIn(
+            'html:is(.glass, .aurora, .custom) [class*="bg-[var(--color-surface)]"][class~="z-50"]',
+            css,
+        )
+        self.assertIn('html.aurora .brand-wordmark[data-brand-fill="theme_gradient"]', css)
+        self.assertIn('html.aurora [class*="bg-[var(--color-sidebar)]"]', css)
 
     def test_header_toggle_treats_explicit_presets_as_dark(self):
         """A light OS must not make the toggle misread a dark preset as light."""
