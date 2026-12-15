@@ -1004,6 +1004,9 @@
   .w-1\.5 {
     width: calc(var(--spacing) * 1.5);
   }
+  .w-1\/2 {
+    width: calc(1 / 2 * 100%);
+  }
   .w-2 {
     width: calc(var(--spacing) * 2);
   }
@@ -1016,8 +1019,14 @@
   .w-3\.5 {
     width: calc(var(--spacing) * 3.5);
   }
+  .w-3\/4 {
+    width: calc(3 / 4 * 100%);
+  }
   .w-4 {
     width: calc(var(--spacing) * 4);
+  }
+  .w-4\/5 {
+    width: calc(4 / 5 * 100%);
   }
   .w-5 {
     width: calc(var(--spacing) * 5);
@@ -1039,6 +1048,9 @@
   }
   .w-11 {
     width: calc(var(--spacing) * 11);
+  }
+  .w-11\/12 {
+    width: calc(11 / 12 * 100%);
   }
   .w-12 {
     width: calc(var(--spacing) * 12);
@@ -6415,6 +6427,59 @@ html.light .theme-toggle-icon-moon {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border-width: 0;
+}
+main.is-nav-loading > .nav-main-content {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 90ms ease-out;
+}
+.nav-skeleton {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  overflow: hidden;
+}
+.nav-skeleton[hidden] {
+  display: none;
+}
+.nav-skeleton-pane {
+  display: none;
+}
+.nav-skeleton[data-active-variant="grid"] [data-skeleton-variant="grid"], .nav-skeleton[data-active-variant="detail"] [data-skeleton-variant="detail"] {
+  display: block;
+}
+@keyframes nav-skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+.nav-skeleton-block {
+  border-radius: var(--theme-radius);
+  border: 1px solid var(--color-border);
+  background: linear-gradient( 110deg, var(--color-surface) 25%, var(--color-surface-strong) 50%, var(--color-surface) 75% );
+  background-size: 220% 100%;
+  animation: nav-skeleton-shimmer 1.35s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav-skeleton-block {
+    animation: none;
+    background: var(--color-surface);
+  }
+}
+a[href], button, .media-card {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (hover: none) and (pointer: coarse) {
+  .media-card:active {
+    transform: scale(0.975);
+    opacity: 0.9;
+    transition: transform 80ms ease-out, opacity 80ms ease-out;
+  }
 }
 .htmx-indicator {
   display: none;

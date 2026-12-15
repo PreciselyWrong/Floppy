@@ -7,7 +7,7 @@ Args: `media_type` (optional, written as `data-media-type` so a card keeps the a
 {% if not bare %}<div class="media-card bg-[var(--color-surface)] rounded-lg overflow-hidden shadow-lg relative group"{% if media_type %} data-media-type="{{ media_type }}"{% endif %}>{% endif %}
   <div class="media-card-visual relative">
     <a{% if href %} href="{{ href }}"{% endif %}>
-      <img loading="lazy" decoding="sync" alt="{{ title }}"
+      <img loading="lazy" decoding="async" alt="{{ title }}"
            class="media-card-poster w-full {% if aspect == '1/1' %}aspect-[1/1]{% elif aspect == '3/2' %}aspect-[3/2]{% elif aspect == '16/9' %}aspect-[16/9]{% else %}aspect-[2/3]{% endif %} bg-[var(--color-surface-alt)] object-cover"
            {% if image %}src="{{ image }}"{% endif %}>
     </a>
