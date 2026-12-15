@@ -7,6 +7,7 @@ import { TrackDialog } from './TrackDialog';
 import { renderTimeSteppers } from './trackDatePanels';
 import { initialTrackValues, normalizeTrackForm } from './mediaCardForms';
 import { rootStyle } from './rootStyle.web';
+import { trackPopupIsOpen } from './trackPopupState.web';
 
 const canvas = document.createElement('canvas');
 canvas.width = canvas.height = 1;
@@ -197,14 +198,21 @@ function useLegacyPopupOpen(host) {
   // React renders the dialog in a portal, so without mirroring that state the
   // dialog escapes the hidden wrapper and covers the page from first paint.
   const popup = findPopup(host);
-  const [open, setOpen] = useState(() => !popup || getComputedStyle(popup).display !== 'none');
+  const [open, setOpen] = useState(() => !popup || trackPopupIsOpen(popup));
   useLayoutEffect(() => {
     if (!popup) return undefined;
-    const sync = () => setOpen(getComputedStyle(popup).display !== 'none');
+    const sync = () => setOpen(trackPopupIsOpen(popup));
     sync();
     const observer = new MutationObserver(sync);
     observer.observe(popup, { attributes: true, attributeFilter: ['style', 'class', 'hidden'] });
-    return () => observer.disconnect();
+    // An out-of-band save swaps the popup out of the document without changing
+    // its style, so only the body can report that the popup is gone.
+    const detached = new MutationObserver(sync);
+    detached.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      detached.disconnect();
+    };
   }, [popup]);
   const [flagOpen, setFlagOpen] = useState(true);
   useLayoutEffect(() => {

@@ -17,6 +17,7 @@ import app.helpers
 from app.artwork_sizes import card_image_url
 from app.icon_specs import file_icon, type_icon
 from app.models import MediaTypes, Status
+from app.quick_status import quick_status_identity
 from app.templatetags import app_tags
 from users.templatetags import user_tags
 
@@ -493,19 +494,15 @@ def card_model(ctx):
     resume = _resume_links(ctx)
     source = _safe(item, "source")
     media_id = _safe(item, "media_id")
-    # These types use the generic consumption API. Episodes, videos and music
-    # entities have different write semantics and must keep their own actions.
-    quick_types = {"movie", "tv", "season", "anime", "manga", "book", "comic", "comicissue", "game", "boardgame"}
     quick_status = None
-    if (media_type in quick_types and source and media_id and actions
-            and not (source == "manual" and not ctx.get("media"))
-            and any(action.get("modal") == "track" for action in actions["items"])):
-        quick_status = {
-            "identity": {"mediaType": media_type, "source": source, "mediaId": str(media_id),
-                         "seasonNumber": _safe(item, "season_number"), "instanceId": _safe(ctx.get("media"), "id")},
-            "tracked": bool(ctx.get("media")),
-            "status": _safe(ctx.get("media"), "aggregated_status") or _safe(ctx.get("media"), "status") or "",
-        }
+    if actions and any(action.get("modal") == "track" for action in actions["items"]):
+        quick_status = quick_status_identity(
+            media_type,
+            source,
+            media_id,
+            _safe(item, "season_number"),
+            ctx.get("media"),
+        )
     return {
         "mediaType": _safe(item, "media_type"),
         "shape": card_shape(media_type, bool(ctx.get("video_landscape"))),

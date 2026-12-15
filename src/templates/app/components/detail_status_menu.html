@@ -1,0 +1,44 @@
+{% load i18n app_tags %}
+{# One-tap status for a tracked entry, beside the track button. Props are read by static/js/detailStatusMenu.js. #}
+{% detail_status_menu current_instance as status_menu %}
+{% if status_menu %}
+  {% component_id 'status-menu' media current_instance.id as status_menu_id %}
+  {{ status_menu|json_script:status_menu_id }}
+  <div class="relative inline-flex"
+       x-data="detailStatusMenu('{{ status_menu_id }}')"
+       @click.outside="open = false"
+       @keydown.escape.window="close()">
+    {% csrf_token %}
+    <button type="button"
+            x-ref="trigger"
+            class="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[var(--color-surface-border)] bg-[var(--color-surface-strong)] px-4 py-3 text-[var(--color-text)] transition-colors hover:bg-[var(--color-surface-hover)] cursor-pointer disabled:cursor-wait disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+            aria-haspopup="menu"
+            :aria-expanded="open ? 'true' : 'false'"
+            aria-label="{% translate 'Change status' %}"
+            :disabled="busy"
+            @click="toggle()"
+            @keydown.down.prevent="openMenu()">
+      <span class="font-medium whitespace-nowrap" x-text="label">{{ status_menu.currentLabel }}</span>
+      {% include "app/icons/chevron-down.svg" with classes="w-4 h-4 shrink-0" %}
+    </button>
+    <div x-ref="menu"
+         x-cloak
+         x-show="open"
+         role="menu"
+         aria-label="{% translate 'Change status' %}"
+         @keydown.down.prevent="move(1)"
+         @keydown.up.prevent="move(-1)"
+         class="absolute left-0 top-full mt-2 w-52 rounded-md border border-[var(--color-surface-border)] bg-[var(--color-surface-strong)] py-1 shadow-lg overflow-hidden z-50">
+      <template x-for="option in options" :key="option.value">
+        <button type="button"
+                role="menuitem"
+                class="block w-full min-h-11 px-4 py-3 text-left text-sm text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] focus:outline-none focus-visible:bg-[var(--color-surface-hover)] transition-colors cursor-pointer"
+                :class="option.value === status ? 'font-semibold text-[var(--color-text)]' : ''"
+                :aria-current="option.value === status ? 'true' : null"
+                @click="choose(option.value)"
+                x-text="option.label"></button>
+      </template>
+    </div>
+    <p x-show="error" x-cloak role="alert" class="absolute left-0 top-full mt-1 text-sm text-[var(--color-text-secondary)]" x-text="error"></p>
+  </div>
+{% endif %}

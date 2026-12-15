@@ -6395,6 +6395,10 @@
     }
   },
   "web_adapters": {
+    "frontend/ui/trackPopupState.web.js": {
+      "register": "MEDIA-CARD",
+      "purpose": "Web-only check of whether the server-rendered track popup is on screen. A popup detached by an out-of-band swap counts as closed, so the React track dialog unmounts instead of staying open."
+    },
     "frontend/ui/mediaCardQuickStatus.web.js": {
       "register": "MEDIA-CARD",
       "purpose": "Browser transport for quick status changes using the session and consumption API."

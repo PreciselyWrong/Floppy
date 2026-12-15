@@ -5038,7 +5038,7 @@ class MediaDetailsViewTests(TestCase):
         )
         self.assertContains(
             response,
-            'class="relative inline-flex w-full md:w-auto"',
+            'class="relative inline-flex w-full flex-wrap items-center gap-2 md:w-auto"',
             html=False,
         )
         self.assertContains(response, 'aria-label="More tracking actions"', html=False)
