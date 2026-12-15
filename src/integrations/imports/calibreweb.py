@@ -22,12 +22,14 @@ import json
 import logging
 import re
 import unicodedata
+from datetime import UTC
 from http import HTTPStatus
 from urllib.parse import urlsplit
 
 import requests
 from bs4 import BeautifulSoup
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 import app
 from app.models import CollectionEntry, MediaTypes, Sources, Status
@@ -344,6 +346,21 @@ def _parse_progress_percent(state) -> int | None:
     return None
 
 
+def _parse_kobo_read_at(state):
+    """Return when the Kobo last moved its bookmark, or None."""
+    if isinstance(state, list):
+        state = state[0] if state else None
+    if not isinstance(state, dict):
+        return None
+    raw = (state.get("CurrentBookmark") or {}).get("LastModified")
+    if not raw:
+        return None
+    value = parse_datetime(str(raw))
+    if value is not None and timezone.is_naive(value):
+        value = timezone.make_aware(value, UTC)
+    return value
+
+
 def _progress_from_percent(item, percent: int) -> int:
     """Turn a Kobo percentage into Floppy progress (pages, else percent)."""
     pages = item.number_of_pages
@@ -495,11 +512,12 @@ class CalibreWebClient:
             if not rows or offset >= total:
                 return
 
-    def get_kobo_progress(self, kobo_token: str, book_uuid: str) -> int | None:
-        """Return the Kobo percentage of a book being read on the Kobo.
+    def get_kobo_progress(self, kobo_token: str, book_uuid: str):
+        """Return ``(percent, read_at)`` for a book being read on the Kobo.
 
         Uses Calibre-Web's Kobo sync endpoint, authenticated by the user's Kobo
-        sync token. Returns None for a book not started or already finished.
+        sync token. ``percent`` is None for a book not started or already
+        finished; ``read_at`` is when the Kobo last moved its bookmark.
         Calibre-Web records an empty unread state the first time a book is
         asked about, as it does when a Kobo first syncs it.
         """
@@ -512,11 +530,12 @@ class CalibreWebClient:
             msg = "Calibre-Web rejected the Kobo sync token"
             raise ConnectionAuthError(msg)
         if response.status_code != HTTPStatus.OK:
-            return None
+            return None, None
         try:
-            return _parse_progress_percent(response.json())
+            state = response.json()
         except ValueError:
-            return None
+            return None, None
+        return _parse_progress_percent(state), _parse_kobo_read_at(state)
 
     def set_read_status(
         self,
@@ -655,10 +674,10 @@ class CalibreWebImporter(ReadingServerImporter):
                 rating_x2 = _parse_rating_x2(row)
                 # listbooks reports read_status as read / not read only, so
                 # the Kobo reading state is what shows a book in progress.
-                progress_percent = (
+                progress_percent, kobo_read_at = (
                     self._kobo_progress(row)
                     if status_value != Status.COMPLETED.value
-                    else None
+                    else (None, None)
                 )
                 if progress_percent is not None:
                     status_value = Status.IN_PROGRESS.value
@@ -676,15 +695,16 @@ class CalibreWebImporter(ReadingServerImporter):
                     links,
                     counts,
                     progress_percent=progress_percent,
+                    kobo_read_at=kobo_read_at,
                 )
 
     def _kobo_progress(self, row):
-        """Return the Kobo percentage for a book in progress, when available."""
+        """Return ``(percent, read_at)`` from the Kobo, when available."""
         if self._kobo_token is None:
-            return None
+            return None, None
         book_uuid = str(row.get("uuid") or "").strip()
         if not book_uuid:
-            return None
+            return None, None
         try:
             return self.client.get_kobo_progress(self._kobo_token, book_uuid)
         except ConnectionAuthError:
@@ -694,7 +714,7 @@ class CalibreWebImporter(ReadingServerImporter):
             self._kobo_token = None
         except MediaImportError as error:
             logger.debug("Calibre-Web Kobo progress failed: %s", error)
-        return None
+        return None, None
 
     def _import_book(
         self,
@@ -707,6 +727,7 @@ class CalibreWebImporter(ReadingServerImporter):
         counts,
         *,
         progress_percent=None,
+        kobo_read_at=None,
     ):
         """Resolve one book, write tracking + collection, and save link state."""
         title = str(row.get("title") or f"Calibre-Web {remote_book_id}").strip()
@@ -724,6 +745,7 @@ class CalibreWebImporter(ReadingServerImporter):
                 prev_status=prev_status,
                 prev_rating_x2=prev_rating_x2,
                 progress_percent=progress_percent,
+                kobo_read_at=kobo_read_at,
             )
             CollectionEntry.objects.get_or_create(user=self.user, item=item)
             written.append(item)
@@ -996,6 +1018,7 @@ class CalibreWebImporter(ReadingServerImporter):
         prev_status,
         prev_rating_x2,
         progress_percent=None,
+        kobo_read_at=None,
     ):
         """Save one book's status and rating; return True/False/None.
 
@@ -1044,12 +1067,16 @@ class CalibreWebImporter(ReadingServerImporter):
             # Calibre-Web gives no activity time, so a held status stays.
             defaults = keep_held_status(existing, defaults, None)
 
+        read_at = None
         if (
             progress_percent is not None
             and defaults["status"] == Status.IN_PROGRESS.value
         ):
             # The Kobo position is the reading position, newer than any local one.
             defaults["progress"] = _progress_from_percent(item, progress_percent)
+            # Home's Resume / Stale shelves date a book by progressed_at: use
+            # when the Kobo last read it, not when this sync ran.
+            read_at = kobo_read_at
 
         if rating is not None and (
             existing is None
@@ -1058,8 +1085,12 @@ class CalibreWebImporter(ReadingServerImporter):
         ):
             defaults["score"] = rating
 
-        if existing and all(
-            getattr(existing, field) == value for field, value in defaults.items()
+        if (
+            existing
+            and all(
+                getattr(existing, field) == value for field, value in defaults.items()
+            )
+            and (read_at is None or existing.progressed_at == read_at)
         ):
             return None
 
@@ -1068,19 +1099,24 @@ class CalibreWebImporter(ReadingServerImporter):
             defaults["import_run_id"] = import_run_id
 
         if existing is None:
-            app.models.Book.objects.create(
+            book = app.models.Book.objects.create(
                 user=self.user,
                 item=item,
                 entry_source=ENTRY_SOURCE,
                 **defaults,
             )
-            return True
-        # Update the newest row only: update_or_create(user, item) fails once a
-        # reread has added a second row for the same book.
-        for field, value in defaults.items():
-            setattr(existing, field, value)
-        existing.save(update_fields=list(defaults))
-        return False
+            created = True
+        else:
+            # Update the newest row only: update_or_create(user, item) fails
+            # once a reread has added a second row for the same book.
+            for field, value in defaults.items():
+                setattr(existing, field, value)
+            existing.save(update_fields=list(defaults))
+            book, created = existing, False
+        if read_at is not None:
+            # progressed_at is a MonitorField that stamps "now" on save.
+            app.models.Book.objects.filter(pk=book.pk).update(progressed_at=read_at)
+        return created
 
 
 def _is_downgrade_to_planning(existing, status_value):
