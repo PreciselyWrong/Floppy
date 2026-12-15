@@ -30,6 +30,10 @@ class AppearanceViewTests(TestCase):
         response = self.client.get(reverse("appearance"))
 
         self.assertContains(response, "Glass cinema")
+        self.assertContains(response, "Graphite Studio")
+        self.assertContains(response, "Aurora Glass")
+        self.assertContains(response, "Midnight Emerald")
+        self.assertContains(response, "Rosé Pine")
         self.assertContains(response, "Catppuccin Mocha")
         self.assertContains(response, "Dracula")
         self.assertContains(response, "Nord")

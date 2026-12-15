@@ -1109,7 +1109,7 @@ templates are compatibility/composition sources, not equally active parallel pag
 - Custom surface opacity and runtime radius tokens apply in native settings palettes; static module-level radii and true backdrop blur remain incomplete as described under TOKENS. Browser, iOS and Android effect verification pending; the existing web editor remains the owner until parity and shared adoption.
 - `AppearanceEditor` and `SettingsAppearanceView` accept a save-bar adapter; native `AppearanceSettingsSlot` uses the docked shared save bar and omits the duplicate page heading. Browser defaults and Django/Alpine consumers remain unchanged; retirement requires full parity. Browser: compared at 375x812, full-size diagonal theme swatches, section framing and page footer observed; Light saved and System default restored with web confirmation. Custom effects and scrolled detail editor parity remain pending. iOS: Not verified. Android: Not verified. Native readiness: `Primitives`.
 
-- Purpose/usage: swatches/custom effects and detail-family section enable/order.
+- Purpose/usage: swatches/custom effects and detail-family section enable/order (includes modern dark presets `graphite`, `aurora`, `midnight_emerald`, `rose_pine` in `AppearanceEditor` and `mountShell`).
 - Native readiness: `Primitives`. Browser evidence only; no iOS or Android runtime verification.
 - Status: `Partial / coexisting`. Browser server templates remain; Expo consumes shared React presentation.
 - Implementation: `src/templates/users/appearance.html`, inline `appearanceEditor()`/JSON-script config.
