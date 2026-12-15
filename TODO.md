@@ -2,6 +2,10 @@
 
 ## Now
 
+- [ ] Sync Calibre-Web : ne plus créer de doublons ni de lectures « lues aujourd'hui » (FIX-20261215-CWA).
+  - Tests faits : lu au premier passage sans date inventée, date posée seulement quand le lien passe à lu, En cours local gardé face à un non-lu CWA, relecture (2 lignes Book) sans MultipleObjectsReturned, édition traduite rattachée par titre fournisseur puis par série et tome. 5 rouges sur l'ancien code puis 23 verts (`test_calibreweb`, `test_match_correction_relations`), Ruff OK.
+  - Reste : recette Unraid (prochain livre ajouté dans CWA, relecture d'un livre lié).
+
 - [ ] Détecter les épisodes sautés sans inclure les spéciaux ni les sorties futures.
   - Tests à faire : épisodes aérés, spéciaux et sorties futures exclus, titres masqués selon le réglage.
 
