@@ -169,9 +169,10 @@ class CalibreWebClientTests(TestCase):
 
         with patch.object(calibreweb, "_send_session_request", side_effect=fake_request):
             client = calibreweb.CalibreWebClient("https://cwa.local", "alice", "secret")
-            percent = client.get_kobo_progress("tok", "uuid-1")
+            percent, read_at = client.get_kobo_progress("tok", "uuid-1")
 
         self.assertEqual(percent, 43)
+        self.assertIsNone(read_at)
         self.assertEqual(calls[0][1], "https://cwa.local/kobo/tok/v1/library/uuid-1/state")
         self.assertFalse(calls[0][2]["allow_redirects"])
 
@@ -183,8 +184,8 @@ class CalibreWebClientTests(TestCase):
         ])
         with patch.object(calibreweb, "_send_session_request", side_effect=lambda *a, **k: next(responses)):
             client = calibreweb.CalibreWebClient("https://cwa.local", "alice", "secret")
-            self.assertIsNone(client.get_kobo_progress("tok", "u"))
-            self.assertIsNone(client.get_kobo_progress("tok", "u"))
+            self.assertEqual(client.get_kobo_progress("tok", "u"), (None, None))
+            self.assertEqual(client.get_kobo_progress("tok", "u"), (None, None))
             with self.assertRaises(ConnectionAuthError):
                 client.get_kobo_progress("tok", "u")
 
@@ -607,7 +608,11 @@ class CalibreWebImporterTests(TestCase):
             patch.object(
                 calibreweb.CalibreWebClient,
                 "get_kobo_progress",
-                side_effect=lambda token, uuid: progress[uuid],
+                side_effect=lambda token, uuid: (
+                    progress[uuid]
+                    if isinstance(progress[uuid], tuple)
+                    else (progress[uuid], None)
+                ),
             ) as mock_progress,
             patch("integrations.tasks.sync_calibreweb_book.delay"),
         ):
@@ -694,6 +699,37 @@ class CalibreWebImporterTests(TestCase):
         self.assertEqual(mock_progress.call_count, 1)
         self.assertIn("Kobo sync token", warnings)
         self.assertEqual(counts["book"], 2)
+
+    def test_kobo_last_read_time_dates_progress_for_home_shelves(self):
+        item, book = self._library_book("Abaddon's Gate", status=Status.IN_PROGRESS.value)
+        item.number_of_pages = 576
+        item.save()
+        read_at = timezone.now() - timedelta(hours=20)
+        row = _cwa_row(465, title="Abaddon's Gate", authors="James S. A. Corey", read_status=False, uuid="u-465")
+
+        self._sync_with_kobo([row], {"u-465": (22, read_at)})
+
+        book.refresh_from_db()
+        self.assertEqual(book.progress, 127)
+        self.assertEqual(book.progressed_at, read_at)
+
+    def test_same_progress_with_newer_read_time_updates_progressed_at(self):
+        row = _cwa_row(5, title="Apex", read_status=False, uuid="u-apex")
+        first = timezone.now() - timedelta(days=40)
+        self._sync_with_kobo([row], {"u-apex": (30, first)})
+        CalibreWebBookLink.objects.filter(user=self.user).update(remote_state="")
+        later = timezone.now() - timedelta(days=1)
+
+        self._sync_with_kobo([row], {"u-apex": (30, later)})
+
+        self.assertEqual(Book.objects.get(user=self.user).progressed_at, later)
+
+    def test_parse_kobo_read_at(self):
+        value = calibreweb._parse_kobo_read_at(
+            [{"CurrentBookmark": {"LastModified": "2026-12-14T22:10:11.123Z"}}]
+        )
+        self.assertEqual(value.isoformat(), "2026-12-14T22:10:11.123000+00:00")
+        self.assertIsNone(calibreweb._parse_kobo_read_at([{"CurrentBookmark": {}}]))
 
     def test_sync_to_calibreweb_disabled_does_not_enqueue_push(self):
         self.account.sync_to_calibreweb = False
