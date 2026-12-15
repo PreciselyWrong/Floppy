@@ -832,6 +832,22 @@ class CalibreWebImporterTests(TestCase):
         self.assertEqual(value.isoformat(), "2026-12-14T22:10:11.123000+00:00")
         self.assertIsNone(calibreweb._parse_kobo_read_at([{"CurrentBookmark": {}}]))
 
+    def test_new_book_is_dated_by_its_calibre_library_addition(self):
+        self._sync([_cwa_row(1, title="Dune", timestamp="2024-03-02 10:11:12+00:00")])
+
+        book = Book.objects.get(user=self.user)
+        self.assertEqual(book.created_at.isoformat(), "2024-03-02T10:11:12+00:00")
+        self.assertEqual(
+            book.history.get(history_type="+").history_date.isoformat(),
+            "2024-03-02T10:11:12+00:00",
+        )
+
+    def test_new_book_without_calibre_timestamp_keeps_sync_time(self):
+        before = timezone.now()
+        self._sync([_cwa_row(1, title="Dune")])
+
+        self.assertGreaterEqual(Book.objects.get(user=self.user).created_at, before)
+
     def test_sync_to_calibreweb_disabled_does_not_enqueue_push(self):
         self.account.sync_to_calibreweb = False
         self.account.save(update_fields=["sync_to_calibreweb"])
