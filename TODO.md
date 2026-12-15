@@ -3,7 +3,7 @@
 ## Now
 
 - [ ] Sync Calibre-Web : importer la progression Kobo (FEAT-20261215-KOBO).
-  - Tests faits : URL/jeton Kobo acceptés, lecture du signet Kobo (arrondi, 302/401), pages = % × pages (sinon %), un changement de % seul relance la mise à jour, pas d'appel pour les livres non lus ou lus, pas de jeton = état inchangé, jeton refusé = un seul avertissement et sync poursuivie, jeton conservé si champ vide.
+  - Tests faits : livre commencé sur la Kobo passé En cours bien que listbooks dise non lu (read_status booléen), URL/jeton Kobo acceptés, lecture du signet Kobo (arrondi, 302/401), pages = % × pages (sinon %), un changement de % seul relance la mise à jour, pas d'appel pour les livres non lus ou lus, pas de jeton = état inchangé, jeton refusé = un seul avertissement et sync poursuivie, jeton conservé si champ vide.
   - Reste : recette Unraid sur un livre en cours (Abaddon's Gate, 22 % sur la Kobo).
 
 - [ ] Sync Calibre-Web : ne plus créer de doublons ni de lectures « lues aujourd'hui » (FIX-20261215-CWA).

@@ -68,6 +68,7 @@ CALIBRE_STATUS_FINISHED = 1
 CALIBRE_STATUS_IN_PROGRESS = 2
 REMOTE_STATE_PARTS = 2
 REMOTE_STATE_PARTS_WITH_PROGRESS = 3
+KOBO_STATUS_READING = "Reading"
 _KOBO_TOKEN_RE = re.compile(r"/kobo/([^/?#]+)")
 SUBTITLE_DELIMITERS = (":", " - ", " \u2013 ", " \u2014 ", " (", " [")
 STRICT_TITLE_MATCH_THRESHOLD = 0.85
@@ -320,17 +321,27 @@ def kobo_token_from_input(value: str) -> str:
 
 
 def _parse_progress_percent(state) -> int | None:
-    """Return the whole Kobo reading percentage from a reading-state reply."""
+    """Return the Kobo percentage of a book being read, else None.
+
+    A book counts as being read when the Kobo reports it Reading, or when its
+    bookmark sits strictly between 0 and 100 %. Unopened and finished books
+    return None.
+    """
     if isinstance(state, list):
         state = state[0] if state else None
     if not isinstance(state, dict):
         return None
+    reading = (state.get("StatusInfo") or {}).get("Status") == KOBO_STATUS_READING
     bookmark = state.get("CurrentBookmark") or {}
     try:
-        percent = float(bookmark.get("ProgressPercent"))
+        percent = max(0, min(100, round(float(bookmark.get("ProgressPercent")))))
     except (TypeError, ValueError):
-        return None
-    return max(0, min(100, round(percent)))
+        percent = None
+    if reading:
+        return percent or 0
+    if percent is not None and 0 < percent < 100:  # noqa: PLR2004
+        return percent
+    return None
 
 
 def _progress_from_percent(item, percent: int) -> int:
@@ -485,10 +496,12 @@ class CalibreWebClient:
                 return
 
     def get_kobo_progress(self, kobo_token: str, book_uuid: str) -> int | None:
-        """Return the Kobo reading percentage Calibre-Web stores for a book.
+        """Return the Kobo percentage of a book being read on the Kobo.
 
         Uses Calibre-Web's Kobo sync endpoint, authenticated by the user's Kobo
-        sync token. Returns None when the book has no Kobo progress.
+        sync token. Returns None for a book not started or already finished.
+        Calibre-Web records an empty unread state the first time a book is
+        asked about, as it does when a Kobo first syncs it.
         """
         response = self._call(
             "get",
@@ -640,11 +653,15 @@ class CalibreWebImporter(ReadingServerImporter):
                 key = f"{server}::{book_id}"
                 status_value = _parse_read_status(row)
                 rating_x2 = _parse_rating_x2(row)
+                # listbooks reports read_status as read / not read only, so
+                # the Kobo reading state is what shows a book in progress.
                 progress_percent = (
                     self._kobo_progress(row)
-                    if status_value == Status.IN_PROGRESS.value
+                    if status_value != Status.COMPLETED.value
                     else None
                 )
+                if progress_percent is not None:
+                    status_value = Status.IN_PROGRESS.value
                 state = _encode_remote_state(status_value, rating_x2, progress_percent)
                 link = links.get(key)
                 if link and link.remote_state == state:
