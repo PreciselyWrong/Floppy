@@ -47,7 +47,7 @@
                  rel="noopener"
                  class="text-xs font-medium text-[var(--color-link)] hover:text-[var(--color-link-hover)]">{{ service.action_label }}</a>
             </div>
-            {% if service.sync_status != "current" %}
+            {% if service.sync_status and service.sync_status != "current" %}
               <p class="mt-1 text-xs text-amber-400">
                 {% if service.sync_status == "error" %}Library index failed{% elif service.sync_status == "stale" %}Library index delayed{% else %}Library index pending{% endif %}
               </p>
