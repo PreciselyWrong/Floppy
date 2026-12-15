@@ -187,6 +187,7 @@ ACCOUNT_CONNECTIONS = {
     "calibreweb": ("Connect Calibre-Web", (("base_url", "Server URL", "url", "https://calibre.example.com", True),
                                            ("username", "Username", "text", "Calibre-Web username", True),
                                            ("password", "Password", "password", "Calibre-Web password", True),
+                                           ("kobo_token", "Kobo sync URL (optional)", "password", "https://calibre.example.com/kobo/...", False),
                                            ("sync_interval_minutes", "Sync every", "select", "", True, SYNC_INTERVALS))),
     "komga": ("Connect Komga", (("base_url", "Server URL", "url", "https://komga.example.com", True),
                                 ("api_key", "API Key", "password", "Komga API key", True),
@@ -211,7 +212,7 @@ CONNECTION_HELP = {
         "attention": "BookOrbit rejected the key. It may have expired. Enter a new key to reconnect.",
     },
     "calibreweb": {
-        "disconnected": "Enter your Calibre-Web or Calibre-Web-Automated server URL, username, and password (or app password). Books, reading status, and ratings sync in both directions.",
+        "disconnected": "Enter your Calibre-Web or Calibre-Web-Automated server URL, username, and password (or app password). Books, reading status, and ratings sync in both directions. To import Kobo reading progress, paste the Kobo sync URL from your Calibre-Web profile.",
         "attention": "Calibre-Web rejected the credentials. Re-enter your username and password to reconnect.",
     },
 }

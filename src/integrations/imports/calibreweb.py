@@ -67,6 +67,8 @@ ISBN13_LENGTH = 13
 CALIBRE_STATUS_FINISHED = 1
 CALIBRE_STATUS_IN_PROGRESS = 2
 REMOTE_STATE_PARTS = 2
+REMOTE_STATE_PARTS_WITH_PROGRESS = 3
+_KOBO_TOKEN_RE = re.compile(r"/kobo/([^/?#]+)")
 SUBTITLE_DELIMITERS = (":", " - ", " \u2013 ", " \u2014 ", " (", " [")
 STRICT_TITLE_MATCH_THRESHOLD = 0.85
 
@@ -294,9 +296,49 @@ def _strip_html(value: str) -> str:
     return BeautifulSoup(str(value), "html.parser").get_text(" ", strip=True)
 
 
-def _encode_remote_state(status_value: str, rating_x2: int | None) -> str:
-    """Serialize remote status + rating for change detection."""
-    return json.dumps([status_value, rating_x2], separators=(",", ":"))
+def _encode_remote_state(
+    status_value: str,
+    rating_x2: int | None,
+    progress_percent: int | None = None,
+) -> str:
+    """Serialize remote status, rating and Kobo progress for change detection.
+
+    Progress is left out when unknown so links saved before it existed keep
+    the same state and are not re-imported.
+    """
+    parts = [status_value, rating_x2]
+    if progress_percent is not None:
+        parts.append(progress_percent)
+    return json.dumps(parts, separators=(",", ":"))
+
+
+def kobo_token_from_input(value: str) -> str:
+    """Return the Kobo sync token from a pasted token or Kobo sync URL."""
+    text = str(value or "").strip()
+    match = _KOBO_TOKEN_RE.search(text)
+    return match.group(1) if match else text.strip("/")
+
+
+def _parse_progress_percent(state) -> int | None:
+    """Return the whole Kobo reading percentage from a reading-state reply."""
+    if isinstance(state, list):
+        state = state[0] if state else None
+    if not isinstance(state, dict):
+        return None
+    bookmark = state.get("CurrentBookmark") or {}
+    try:
+        percent = float(bookmark.get("ProgressPercent"))
+    except (TypeError, ValueError):
+        return None
+    return max(0, min(100, round(percent)))
+
+
+def _progress_from_percent(item, percent: int) -> int:
+    """Turn a Kobo percentage into Floppy progress (pages, else percent)."""
+    pages = item.number_of_pages
+    if pages:
+        return max(1, round(percent * pages / 100)) if percent else 0
+    return percent
 
 
 def _decode_remote_state(state: str) -> tuple[str | None, int | None]:
@@ -307,7 +349,10 @@ def _decode_remote_state(state: str) -> tuple[str | None, int | None]:
         parsed = json.loads(state)
     except ValueError:
         return None, None
-    if isinstance(parsed, list) and len(parsed) == REMOTE_STATE_PARTS:
+    if isinstance(parsed, list) and len(parsed) in (
+        REMOTE_STATE_PARTS,
+        REMOTE_STATE_PARTS_WITH_PROGRESS,
+    ):
         return parsed[0], parsed[1]
     return None, None
 
@@ -439,6 +484,27 @@ class CalibreWebClient:
             if not rows or offset >= total:
                 return
 
+    def get_kobo_progress(self, kobo_token: str, book_uuid: str) -> int | None:
+        """Return the Kobo reading percentage Calibre-Web stores for a book.
+
+        Uses Calibre-Web's Kobo sync endpoint, authenticated by the user's Kobo
+        sync token. Returns None when the book has no Kobo progress.
+        """
+        response = self._call(
+            "get",
+            f"/kobo/{kobo_token}/v1/library/{book_uuid}/state",
+            allow_redirects=False,
+        )
+        if response.status_code in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
+            msg = "Calibre-Web rejected the Kobo sync token"
+            raise ConnectionAuthError(msg)
+        if response.status_code != HTTPStatus.OK:
+            return None
+        try:
+            return _parse_progress_percent(response.json())
+        except ValueError:
+            return None
+
     def set_read_status(
         self,
         book_id: int,
@@ -552,6 +618,14 @@ class CalibreWebImporter(ReadingServerImporter):
         from django.conf import settings
 
         self.enable_provider_enrichment = not settings.TESTING
+        self._kobo_token = None
+        if self.account.kobo_token:
+            try:
+                self._kobo_token = decrypt_or_raise(self.account.kobo_token)
+            except MediaImportError:
+                self.warnings.append(
+                    "The saved Kobo sync token is unreadable; re-enter it to sync Kobo progress."
+                )
 
     def sync(self, cutoff, counts, links):
         """Import every Calibre-Web book whose remote state changed."""
@@ -566,16 +640,57 @@ class CalibreWebImporter(ReadingServerImporter):
                 key = f"{server}::{book_id}"
                 status_value = _parse_read_status(row)
                 rating_x2 = _parse_rating_x2(row)
-                state = _encode_remote_state(status_value, rating_x2)
+                progress_percent = (
+                    self._kobo_progress(row)
+                    if status_value == Status.IN_PROGRESS.value
+                    else None
+                )
+                state = _encode_remote_state(status_value, rating_x2, progress_percent)
                 link = links.get(key)
                 if link and link.remote_state == state:
                     counts["skipped"] += 1
                     continue
                 self._import_book(
-                    row, int(book_id), key, status_value, state, links, counts
+                    row,
+                    int(book_id),
+                    key,
+                    status_value,
+                    state,
+                    links,
+                    counts,
+                    progress_percent=progress_percent,
                 )
 
-    def _import_book(self, row, remote_book_id, key, status_value, state, links, counts):
+    def _kobo_progress(self, row):
+        """Return the Kobo percentage for a book in progress, when available."""
+        if self._kobo_token is None:
+            return None
+        book_uuid = str(row.get("uuid") or "").strip()
+        if not book_uuid:
+            return None
+        try:
+            return self.client.get_kobo_progress(self._kobo_token, book_uuid)
+        except ConnectionAuthError:
+            self.warnings.append(
+                "Calibre-Web rejected the Kobo sync token; Kobo progress was skipped."
+            )
+            self._kobo_token = None
+        except MediaImportError as error:
+            logger.debug("Calibre-Web Kobo progress failed: %s", error)
+        return None
+
+    def _import_book(
+        self,
+        row,
+        remote_book_id,
+        key,
+        status_value,
+        state,
+        links,
+        counts,
+        *,
+        progress_percent=None,
+    ):
         """Resolve one book, write tracking + collection, and save link state."""
         title = str(row.get("title") or f"Calibre-Web {remote_book_id}").strip()
         prev_link = links.get(key)
@@ -591,6 +706,7 @@ class CalibreWebImporter(ReadingServerImporter):
                 status_value=status_value,
                 prev_status=prev_status,
                 prev_rating_x2=prev_rating_x2,
+                progress_percent=progress_percent,
             )
             CollectionEntry.objects.get_or_create(user=self.user, item=item)
             written.append(item)
@@ -854,7 +970,16 @@ class CalibreWebImporter(ReadingServerImporter):
                 logger.debug("Calibre-Web ISBN lookup failed: %s", error)
         return None
 
-    def _write_book(self, item, row, *, status_value, prev_status, prev_rating_x2):
+    def _write_book(
+        self,
+        item,
+        row,
+        *,
+        status_value,
+        prev_status,
+        prev_rating_x2,
+        progress_percent=None,
+    ):
         """Save one book's status and rating; return True/False/None.
 
         Calibre-Web only knows read / unread, never when a book was read. A
@@ -901,6 +1026,13 @@ class CalibreWebImporter(ReadingServerImporter):
         else:
             # Calibre-Web gives no activity time, so a held status stays.
             defaults = keep_held_status(existing, defaults, None)
+
+        if (
+            progress_percent is not None
+            and defaults["status"] == Status.IN_PROGRESS.value
+        ):
+            # The Kobo position is the reading position, newer than any local one.
+            defaults["progress"] = _progress_from_percent(item, progress_percent)
 
         if rating is not None and (
             existing is None

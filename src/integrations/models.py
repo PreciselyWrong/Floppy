@@ -694,6 +694,11 @@ class CalibreWebAccount(ReadingServerAccount):
         default=True,
         help_text="Push Floppy reading status and ratings back to Calibre-Web",
     )
+    kobo_token = models.TextField(
+        blank=True,
+        default="",
+        help_text="Encrypted Calibre-Web Kobo sync token, to import Kobo reading progress",
+    )
 
     class Meta:
         """Model options."""

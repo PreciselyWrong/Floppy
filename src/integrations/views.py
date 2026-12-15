@@ -67,7 +67,7 @@ from integrations.imports.audiobookshelf import (
     AudiobookshelfClient,
 )
 from integrations.imports.bookorbit import BookOrbitClient
-from integrations.imports.calibreweb import CalibreWebClient
+from integrations.imports.calibreweb import CalibreWebClient, kobo_token_from_input
 from integrations.imports.kapowarr import KapowarrClient
 from integrations.imports.kavita import KavitaClient
 from integrations.imports.komga import KomgaClient
@@ -2863,18 +2863,24 @@ def calibreweb_connect(request):
         "no",
     }
 
+    kobo_token = kobo_token_from_input(request.POST.get("kobo_token", ""))
+
     def _connect():
+        defaults = {
+            "base_url": base_url,
+            "username": username,
+            "api_key": helpers.encrypt(password),
+            "sync_interval_minutes": interval,
+            "sync_to_calibreweb": sync_to_calibreweb,
+            "connection_broken": False,
+            "last_error_message": "",
+        }
+        if kobo_token:
+            # A blank field on reconnect keeps the saved token.
+            defaults["kobo_token"] = helpers.encrypt(kobo_token)
         CalibreWebAccount.objects.update_or_create(
             user=request.user,
-            defaults={
-                "base_url": base_url,
-                "username": username,
-                "api_key": helpers.encrypt(password),
-                "sync_interval_minutes": interval,
-                "sync_to_calibreweb": sync_to_calibreweb,
-                "connection_broken": False,
-                "last_error_message": "",
-            },
+            defaults=defaults,
         )
         _ensure_recurring_import_schedule(request.user, "Calibre-Web", interval)
 
