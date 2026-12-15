@@ -13,11 +13,16 @@ function Adapter({ host, actions }) {
     const updatePalette = () => {
       const css = getComputedStyle(document.documentElement);
       const token = (name, defaultValue) => css.getPropertyValue(name).trim() || defaultValue;
-      setPalette({ accent: '#6366f1', accentStrong: '#4f46e5', hoveredAccent: '#4338ca', accentContrast: '#ffffff',
+      setPalette({
+        accent: token('--color-accent', '#6366f1'),
+        accentStrong: token('--color-accent-strong', '#4f46e5'),
+        hoveredAccent: token('--color-accent-strong-hover', '#4338ca'),
+        accentContrast: token('--color-accent-strong-contrast', '#ffffff'),
         surfaceStrong: token('--color-surface-strong', '#27272a'),
         surfaceMuted: token('--color-surface-hover', '#3f3f46'),
         border: token('--color-surface-border', '#52525b'),
-        textSecondary: token('--color-text-secondary', '#d4d4d8') });
+        textSecondary: token('--color-text-secondary', '#d4d4d8'),
+      });
     };
     updatePalette();
     const observer = new MutationObserver(updatePalette);
