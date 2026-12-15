@@ -41,7 +41,7 @@ function readPalette() {
     surfaceMuted: color('--color-surface-muted', '#343a40'),
     border: color('--color-border', '#343a40'),
     accent,
-    accentStrong: '#4f46e5',
+    accentStrong: color('--color-accent-strong', '#4f46e5'),
     overlay: 'rgba(0, 0, 0, 0.5)',
     focusStyle: { outlineStyle: 'solid', outlineWidth: 2, outlineColor: accent, outlineOffset: 2 },
   };
