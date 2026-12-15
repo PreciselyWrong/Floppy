@@ -1106,6 +1106,7 @@ class CalibreWebImporter(ReadingServerImporter):
                 **defaults,
             )
             created = True
+            _date_book_by_library_addition(book, row)
         else:
             # Update the newest row only: update_or_create(user, item) fails
             # once a reread has added a second row for the same book.
@@ -1117,6 +1118,33 @@ class CalibreWebImporter(ReadingServerImporter):
             # progressed_at is a MonitorField that stamps "now" on save.
             app.models.Book.objects.filter(pk=book.pk).update(progressed_at=read_at)
         return created
+
+
+def _parse_calibre_added_at(row):
+    """Return when the book was added to the Calibre library, or None."""
+    raw = row.get("timestamp")
+    if not raw:
+        return None
+    value = parse_datetime(str(raw).replace(" ", "T", 1))
+    if value is None:
+        return None
+    if timezone.is_naive(value):
+        value = timezone.make_aware(value, UTC)
+    return value
+
+
+def _date_book_by_library_addition(book, row):
+    """Date a book created by the sync from its Calibre addition.
+
+    A first sync creates every library book at once. Statistics date a book
+    without reading dates by created_at, and activity by history_date, so a
+    whole library would otherwise look added and read on the sync day.
+    """
+    added_at = _parse_calibre_added_at(row)
+    if added_at is None or added_at >= book.created_at:
+        return
+    app.models.Book.objects.filter(pk=book.pk).update(created_at=added_at)
+    book.history.filter(history_type="+").update(history_date=added_at)
 
 
 def _is_downgrade_to_planning(existing, status_value):
