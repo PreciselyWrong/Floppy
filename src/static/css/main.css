@@ -5814,11 +5814,14 @@ html.glass {
 }
 html.graphite {
   --theme-radius: 10px;
+  --theme-blur: 18px;
+  --theme-surface-opacity: 72%;
   --motion-duration: 140ms;
   --motion-distance: 2px;
   --motion-ease: cubic-bezier(0.2, 0, 0, 1);
   --color-page-bg: transparent;
   --color-sidebar: #07080a;
+  --color-sidebar-glass: rgba(11, 13, 18, 0.62);
   --color-surface: #13161b;
   --color-surface-strong: #1a1e25;
   --color-surface-hover: #232832;
@@ -5837,22 +5840,28 @@ html.graphite {
   --color-accent-strong: #5b6cf9;
   --color-accent-strong-hover: #7180ff;
   --color-accent-strong-contrast: #ffffff;
+  --color-nav-active-bg: rgba(124, 138, 255, 0.18);
+  --color-nav-active-border: rgba(124, 138, 255, 0.45);
+  --theme-search-radius: 9999px;
+  --color-search-bg: rgba(19, 22, 27, 0.72);
+  --color-search-border: rgba(124, 138, 255, 0.32);
   --color-link: #a5b4fc;
   --color-link-hover: #c7d2fe;
   background-color: #090b0f;
-  background-image: radial-gradient(ellipse 75% 42% at 50% -12%, rgb(124 138 255 / 16%), transparent 62%), radial-gradient(circle at 85% 15%, rgb(99 102 241 / 8%), transparent 28rem), linear-gradient(180deg, #0b0d12 0%, #07090d 100%);
+  background-image: radial-gradient(ellipse 72% 48% at 14% 12%, rgb(124 138 255 / 22%), transparent 58%), radial-gradient(ellipse 60% 42% at 84% 14%, rgb(99 102 241 / 16%), transparent 56%), radial-gradient(ellipse 50% 40% at 50% 95%, rgb(129 140 248 / 12%), transparent 60%), linear-gradient(180deg, #0b0d12 0%, #07090d 100%);
   background-attachment: fixed;
   color-scheme: dark;
 }
 html.aurora {
   --theme-radius: 16px;
-  --theme-blur: 20px;
-  --theme-surface-opacity: 68%;
+  --theme-blur: 24px;
+  --theme-surface-opacity: 60%;
   --motion-duration: 300ms;
   --motion-distance: 6px;
   --motion-ease: cubic-bezier(0.16, 1, 0.3, 1);
   --color-page-bg: transparent;
   --color-sidebar: #051017;
+  --color-sidebar-glass: rgba(5, 20, 29, 0.54);
   --color-surface: #0b1c24;
   --color-surface-strong: #132c37;
   --color-surface-hover: #1b3d4b;
@@ -5871,20 +5880,28 @@ html.aurora {
   --color-accent-strong: #0d9488;
   --color-accent-strong-hover: #14b8a6;
   --color-accent-strong-contrast: #f0fdf9;
+  --color-nav-active-bg: rgba(45, 212, 191, 0.18);
+  --color-nav-active-border: rgba(45, 212, 191, 0.48);
+  --theme-search-radius: 9999px;
+  --color-search-bg: rgba(11, 28, 36, 0.64);
+  --color-search-border: rgba(45, 212, 191, 0.34);
   --color-link: #5eead4;
   --color-link-hover: #99f6e4;
   background-color: #040b10;
-  background-image: radial-gradient(ellipse 68% 46% at 18% 6%, rgb(16 185 129 / 26%), transparent 60%), radial-gradient(ellipse 56% 44% at 84% 10%, rgb(56 189 248 / 22%), transparent 58%), radial-gradient(ellipse 52% 38% at 54% 94%, rgb(45 212 191 / 15%), transparent 60%), linear-gradient(155deg, #040b10 0%, #071923 50%, #03090e 100%);
+  background-image: radial-gradient(ellipse 68% 52% at 10% 14%, rgb(16 185 129 / 34%), transparent 56%), radial-gradient(ellipse 58% 48% at 86% 10%, rgb(56 189 248 / 28%), transparent 56%), radial-gradient(ellipse 54% 42% at 52% 94%, rgb(45 212 191 / 20%), transparent 58%), linear-gradient(155deg, #040b10 0%, #071b26 50%, #03090e 100%);
   background-attachment: fixed;
   color-scheme: dark;
 }
 html.midnight_emerald {
   --theme-radius: 14px;
+  --theme-blur: 20px;
+  --theme-surface-opacity: 68%;
   --motion-duration: 220ms;
   --motion-distance: 4px;
   --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --color-page-bg: transparent;
   --color-sidebar: #040a08;
+  --color-sidebar-glass: rgba(6, 18, 14, 0.58);
   --color-surface: #0f1f1a;
   --color-surface-strong: #172e27;
   --color-surface-hover: #203d34;
@@ -5903,20 +5920,28 @@ html.midnight_emerald {
   --color-accent-strong: #059669;
   --color-accent-strong-hover: #10b981;
   --color-accent-strong-contrast: #f0fdf9;
+  --color-nav-active-bg: rgba(52, 211, 153, 0.18);
+  --color-nav-active-border: rgba(52, 211, 153, 0.45);
+  --theme-search-radius: 9999px;
+  --color-search-bg: rgba(15, 31, 26, 0.70);
+  --color-search-border: rgba(52, 211, 153, 0.32);
   --color-link: #6ee7b7;
   --color-link-hover: #a7f3d0;
   background-color: #060f0c;
-  background-image: radial-gradient(ellipse 64% 44% at 14% 0%, rgb(16 185 129 / 18%), transparent 60%), radial-gradient(circle at 86% 18%, rgb(52 211 153 / 10%), transparent 30rem), linear-gradient(160deg, #06100d 0%, #081813 55%, #040b09 100%);
+  background-image: radial-gradient(ellipse 66% 50% at 10% 10%, rgb(16 185 129 / 28%), transparent 56%), radial-gradient(ellipse 52% 44% at 88% 18%, rgb(52 211 153 / 18%), transparent 56%), linear-gradient(160deg, #06100d 0%, #081a14 55%, #040b09 100%);
   background-attachment: fixed;
   color-scheme: dark;
 }
 html.rose_pine {
   --theme-radius: 14px;
+  --theme-blur: 20px;
+  --theme-surface-opacity: 70%;
   --motion-duration: 240ms;
   --motion-distance: 4px;
   --motion-ease: cubic-bezier(0.25, 1, 0.5, 1);
   --color-page-bg: transparent;
   --color-sidebar: #13111c;
+  --color-sidebar-glass: rgba(21, 18, 32, 0.62);
   --color-surface: #1f1d2e;
   --color-surface-strong: #2a273f;
   --color-surface-hover: #35324e;
@@ -5935,10 +5960,15 @@ html.rose_pine {
   --color-accent-strong: #c46880;
   --color-accent-strong-hover: #d67a92;
   --color-accent-strong-contrast: #fff8fa;
+  --color-nav-active-bg: rgba(235, 188, 186, 0.17);
+  --color-nav-active-border: rgba(235, 188, 186, 0.42);
+  --theme-search-radius: 9999px;
+  --color-search-bg: rgba(31, 29, 46, 0.72);
+  --color-search-border: rgba(235, 188, 186, 0.30);
   --color-link: #c4a7e7;
   --color-link-hover: #dcc8f5;
   background-color: #161421;
-  background-image: radial-gradient(ellipse 65% 42% at 18% 0%, rgb(235 188 186 / 14%), transparent 58%), radial-gradient(ellipse 55% 42% at 86% 12%, rgb(196 167 231 / 14%), transparent 56%), linear-gradient(160deg, #191724 0%, #171422 55%, #12101b 100%);
+  background-image: radial-gradient(ellipse 68% 48% at 12% 10%, rgb(235 188 186 / 22%), transparent 56%), radial-gradient(ellipse 58% 46% at 86% 12%, rgb(196 167 231 / 22%), transparent 56%), linear-gradient(160deg, #191724 0%, #171422 55%, #12101b 100%);
   background-attachment: fixed;
   color-scheme: dark;
 }
@@ -6089,7 +6119,7 @@ main > .container:has(img[data-artwork-ready="true"]), :is(.media-grid, .detail-
   content: "";
   position: absolute;
   inset: 0;
-  border: 3px solid rgb(99 102 241);
+  border: 3px solid var(--color-accent);
   border-radius: inherit;
   pointer-events: none;
   z-index: 19;
@@ -6230,27 +6260,27 @@ html.aurora .brand-wordmark[data-brand-fill="theme_gradient"] {
     transition-duration: 0.01ms !important;
   }
 }
-html:is(.glass, .aurora, .custom) [class*="bg-[var(--color-surface)]"] {
+html:is(.glass, .aurora, .graphite, .midnight_emerald, .rose_pine, .custom) [class*="bg-[var(--color-surface)]"] {
   background-color: var(--color-surface);
   @supports (color: color-mix(in lab, red, red)) {
     background-color: color-mix(in srgb, var(--color-surface) var(--theme-surface-opacity), transparent);
   }
-  backdrop-filter: blur(var(--theme-blur)) saturate(145%);
-  -webkit-backdrop-filter: blur(var(--theme-blur)) saturate(145%);
+  backdrop-filter: blur(var(--theme-blur)) saturate(165%);
+  -webkit-backdrop-filter: blur(var(--theme-blur)) saturate(165%);
 }
-html:is(.glass, .aurora, .custom) :is(.media-card, .search-result-card, .search-result-card-square) {
+html:is(.glass, .aurora, .graphite, .midnight_emerald, .rose_pine, .custom) :is(.media-card, .search-result-card, .search-result-card-square) {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-html:is(.glass, .aurora, .custom) [class*="bg-[var(--color-panel)]"] {
+html:is(.glass, .aurora, .graphite, .midnight_emerald, .rose_pine, .custom) [class*="bg-[var(--color-panel)]"] {
   background-color: var(--color-panel);
   @supports (color: color-mix(in lab, red, red)) {
     background-color: color-mix(in srgb, var(--color-panel) var(--theme-surface-opacity), transparent);
   }
-  backdrop-filter: blur(var(--theme-blur)) saturate(145%);
-  -webkit-backdrop-filter: blur(var(--theme-blur)) saturate(145%);
+  backdrop-filter: blur(var(--theme-blur)) saturate(165%);
+  -webkit-backdrop-filter: blur(var(--theme-blur)) saturate(165%);
 }
-html:is(.glass, .aurora, .custom) [class*="bg-[var(--color-surface)]"][class~="z-50"], html:is(.glass, .aurora, .custom) [class*="bg-[var(--color-panel)]"][class~="z-50"] {
+html:is(.glass, .aurora, .graphite, .midnight_emerald, .rose_pine, .custom) [class*="bg-[var(--color-surface)]"][class~="z-50"], html:is(.glass, .aurora, .graphite, .midnight_emerald, .rose_pine, .custom) [class*="bg-[var(--color-panel)]"][class~="z-50"] {
   background-color: var(--color-surface);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -6260,10 +6290,14 @@ html.glass [class*="bg-[var(--color-sidebar)]"] {
   backdrop-filter: blur(22px) saturate(150%);
   -webkit-backdrop-filter: blur(22px) saturate(150%);
 }
-html.aurora [class*="bg-[var(--color-sidebar)]"] {
-  background-color: rgb(5 16 23 / 74%);
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
+html:is(.aurora, .graphite, .midnight_emerald, .rose_pine) [class*="bg-[var(--color-sidebar)]"] {
+  background-color: var(--color-sidebar-glass);
+  backdrop-filter: blur(var(--theme-blur)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--theme-blur)) saturate(180%);
+  border-right-color: var(--color-surface-border);
+  @supports (color: color-mix(in lab, red, red)) {
+    border-right-color: color-mix(in srgb, var(--color-surface-border) 50%, rgb(255 255 255 / 12%));
+  }
 }
 html:is(.graphite, .aurora, .midnight_emerald, .rose_pine) :is(h1, h2) {
   letter-spacing: -0.02em;
@@ -6278,6 +6312,13 @@ html:is(.graphite, .aurora, .midnight_emerald, .rose_pine) :is(.bg-indigo-600, .
 }
 html:is(.graphite, .aurora, .midnight_emerald, .rose_pine) :is(.bg-indigo-600, .bg-indigo-500):hover {
   background-color: var(--color-accent-strong-hover);
+}
+html:is(.graphite, .aurora, .midnight_emerald, .rose_pine) .border-indigo-500 {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 1px var(--color-accent);
+  @supports (color: color-mix(in lab, red, red)) {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 45%, transparent);
+  }
 }
 html:is(.graphite, .aurora, .midnight_emerald, .rose_pine) #sidebar-nav a[class*="bg-[var(--color-border)]"] {
   background: linear-gradient( 90deg, var(--color-accent) 0%, var(--color-accent) 100% );
@@ -6909,7 +6950,7 @@ a[href], button, .media-card {
 }
 .date-picker-quick-action:focus {
   outline: none;
-  box-shadow: 0 0 0 2px #6366f1;
+  box-shadow: 0 0 0 2px var(--color-accent);
 }
 .date-picker-quick-action:disabled {
   cursor: not-allowed;
@@ -6993,7 +7034,7 @@ a[href], button, .media-card {
 }
 .date-picker-time-select:focus {
   outline: none;
-  box-shadow: 0 0 0 2px #6366f1;
+  box-shadow: 0 0 0 2px var(--color-accent);
   border-color: transparent;
 }
 .date-picker-common-time-button:hover {

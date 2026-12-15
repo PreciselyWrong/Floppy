@@ -1042,7 +1042,7 @@ Native custom opacity and runtime radius tokens are consumed by settings palette
 Status: `Partial / coexisting`
 
 - `src/templates/users/appearance.html`
-`frontend/settings/AppearanceEditor.jsx`, `frontend/pages/SettingsAppearanceView.jsx`, `expo/app/surfaces/AppearanceSettingsSlot.jsx`, `frontend/ui/mountDetailTrackSplit.jsx`: opt-in docked save adapter, modern dark preset swatches (`graphite`, `aurora`, `midnight_emerald`, `rose_pine`), theme-driven `--color-accent-strong` buttons and single page heading. Browser compared; full-size swatches and footer; Light saved and System default restored with web confirmation; custom effects/scrolled editor still partial. Django editor remains until parity; iOS/Android not verified, Primitives.
+`frontend/settings/AppearanceEditor.jsx`, `frontend/pages/SettingsAppearanceView.jsx`, `expo/app/surfaces/AppearanceSettingsSlot.jsx`, `frontend/ui/mountDetailTrackSplit.jsx`, `frontend/ui/Sidebar.jsx`, `frontend/ui/mountSidebar.jsx`, `frontend/ui/GlobalSearch.web.jsx`: opt-in docked save adapter, modern dark preset swatches (`graphite`, `aurora`, `midnight_emerald`, `rose_pine`), theme-driven `--color-accent-strong`, sidebar active pill & search pill tokens, and single page heading. Browser compared; full-size swatches and footer; Light saved and System default restored with web confirmation; custom effects/scrolled editor still partial. Django editor remains until parity; iOS/Android not verified, Primitives.
 
 ## SET-CARDS
 

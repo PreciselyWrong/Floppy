@@ -25,19 +25,23 @@ function readPalette() {
   const css = rootStyle();
   const token = (name, fallback) => css.getPropertyValue(name).trim() || fallback;
   const color = (name, fallback) => resolveColor(token(name, fallback), fallback);
+  const searchBgToken = token('--color-search-bg', '');
+  const searchBorderToken = token('--color-search-border', '');
+  const searchRadius = Number.parseFloat(token('--theme-search-radius', ''));
   return {
     text: color('--color-text', '#fafafa'),
     textSecondary: color('--color-text-secondary', '#d1d5db'),
     textMuted: color('--color-text-muted', '#adb5bd'),
-    panel: color('--color-panel', '#272c31'),
+    panel: searchBgToken ? resolveColor(searchBgToken, color('--color-panel', '#272c31')) : color('--color-panel', '#272c31'),
     surface: color('--color-surface', '#2a2f35'),
     surfaceMuted: color('--color-surface-muted', '#343a40'),
     surfaceAlt: color('--color-surface-alt', '#3e454d'),
-    border: color('--color-surface-muted', '#343a40'),
+    border: searchBorderToken ? resolveColor(searchBorderToken, color('--color-surface-muted', '#343a40')) : color('--color-surface-muted', '#343a40'),
     accent: color('--color-accent', '#4a9eff'),
     errorSurface: color('--color-surface', '#2a2f35'),
     errorBorder: color('--color-surface-muted', '#343a40'),
     focusStyle: {},
+    ...(Number.isFinite(searchRadius) ? { radius: searchRadius } : {}),
   };
 }
 

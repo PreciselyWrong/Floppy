@@ -122,24 +122,27 @@ class ThemeTokenContractTests(SimpleTestCase):
                 )
 
     def test_aurora_theme_reuses_translucent_surface_and_card_safety_rules(self):
-        """Aurora glass shares glassmorphism rules while keeping cards unblurred and menus solid."""
+        """Modern glass themes share glassmorphism rules while keeping cards unblurred and menus solid."""
         css = Path(settings.BASE_DIR, "static", "css", "input.css").read_text(
             encoding="utf-8"
         )
         self.assertIn(
-            'html:is(.glass, .aurora, .custom) [class*="bg-[var(--color-surface)]"]',
+            'html:is(.glass, .aurora, .graphite, .midnight_emerald, .rose_pine, .custom) [class*="bg-[var(--color-surface)]"]',
             css,
         )
         self.assertIn(
-            "html:is(.glass, .aurora, .custom) :is(.media-card, .search-result-card, .search-result-card-square)",
+            "html:is(.glass, .aurora, .graphite, .midnight_emerald, .rose_pine, .custom) :is(.media-card, .search-result-card, .search-result-card-square)",
             css,
         )
         self.assertIn(
-            'html:is(.glass, .aurora, .custom) [class*="bg-[var(--color-surface)]"][class~="z-50"]',
+            'html:is(.glass, .aurora, .graphite, .midnight_emerald, .rose_pine, .custom) [class*="bg-[var(--color-surface)]"][class~="z-50"]',
             css,
         )
         self.assertIn('html.aurora .brand-wordmark[data-brand-fill="theme_gradient"]', css)
-        self.assertIn('html.aurora [class*="bg-[var(--color-sidebar)]"]', css)
+        self.assertIn(
+            'html:is(.aurora, .graphite, .midnight_emerald, .rose_pine) [class*="bg-[var(--color-sidebar)]"]',
+            css,
+        )
 
     def test_header_toggle_treats_explicit_presets_as_dark(self):
         """A light OS must not make the toggle misread a dark preset as light."""
