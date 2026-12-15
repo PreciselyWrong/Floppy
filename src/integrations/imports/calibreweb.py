@@ -1,0 +1,766 @@
+"""Calibre-Web / Calibre-Web-Automated bidirectional book sync.
+
+Imports books, reading status, ratings, and collection membership from a
+Calibre-Web (or Calibre-Web-Automated) instance using its authenticated web
+session endpoints:
+
+- ``GET/POST /login``                 session login (CSRF-aware)
+- ``GET /ajax/listbooks``             paginated library inventory + status + rating
+- ``POST /ajax/editbooks/read_status`` idempotent read status update
+- ``POST /ajax/toggleread/<id>``      fallback toggle when user lacks edit rights
+- ``POST /ajax/editbooks/rating``     book rating update (0-5 half-star scale)
+
+Every book in Calibre-Web enters Floppy's library (unread -> Plan to read,
+in progress -> In progress, read -> Completed) and Collection. Provider lookup
+tries Hardcover and Open Library first (by ISBN then title/author) and falls
+back to a local manual Book item populated with Calibre-Web metadata.
+"""
+
+import contextlib
+import contextvars
+import json
+import logging
+import re
+from http import HTTPStatus
+from urllib.parse import urlsplit
+
+import requests
+from bs4 import BeautifulSoup
+from django.utils import timezone
+
+import app
+from app.models import CollectionEntry, MediaTypes, Sources, Status
+from app.providers import services
+from app.services.synced_status import keep_held_status
+from integrations import connection_health, import_progress
+from integrations.imports.helpers import (
+    SELF_HOSTED_SYNC_TIMEOUT,
+    ConnectionAuthError,
+    MediaImportError,
+    decrypt_or_raise,
+    retry_on_lock,
+)
+from integrations.imports.reading_server import (
+    ReadingServerImporter,
+    clean_isbn,
+)
+from integrations.imports.storygraph import BookResolver
+from integrations.models import CalibreWebAccount, CalibreWebBookLink
+from integrations.safe_fetch import SelfHostedUrlError, send_to_self_hosted
+
+logger = logging.getLogger(__name__)
+
+ENTRY_SOURCE = "calibreweb"
+PAGE_SIZE = 200
+ISBN10_LENGTH = 10
+ISBN13_LENGTH = 13
+CALIBRE_STATUS_FINISHED = 1
+CALIBRE_STATUS_IN_PROGRESS = 2
+REMOTE_STATE_PARTS = 2
+
+_CSRF_INPUT_RE = re.compile(
+    r"""<input[^>]+name=["']csrf_token["'][^>]+value=["']([^"']+)["']"""
+    r"""|<input[^>]+value=["']([^"']+)["'][^>]+name=["']csrf_token["']""",
+    re.IGNORECASE,
+)
+_CSRF_META_RE = re.compile(
+    r"""<meta[^>]+name=["']csrf-token["'][^>]+content=["']([^"']+)["']"""
+    r"""|<meta[^>]+content=["']([^"']+)["'][^>]+name=["']csrf-token["']""",
+    re.IGNORECASE,
+)
+_ISBN_TOKEN_RE = re.compile(r"(?:isbn(?:13|10)?\s*[:=]\s*)?([0-9][0-9\- ]{8,16}[0-9Xx])", re.IGNORECASE)
+
+_suppress_push_var: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "calibreweb_suppress_push", default=False
+)
+
+
+def is_push_suppressed() -> bool:
+    """Return True while an inbound Calibre-Web sync is writing to Floppy."""
+    return _suppress_push_var.get()
+
+
+@contextlib.contextmanager
+def suppress_calibreweb_push():
+    """Temporarily disable outbound Calibre-Web pushes during inbound sync."""
+    token = _suppress_push_var.set(True)
+    try:
+        yield
+    finally:
+        _suppress_push_var.reset(token)
+
+
+def _extract_csrf_token(html: str) -> str:
+    """Extract a Flask-WTF CSRF token from a Calibre-Web HTML page, if present."""
+    if not html:
+        return ""
+    for pattern in (_CSRF_INPUT_RE, _CSRF_META_RE):
+        match = pattern.search(html)
+        if match:
+            return match.group(1) or match.group(2) or ""
+    return ""
+
+
+def _send_session_request(method: str, url: str, *, session=None, **kwargs):
+    """Send an HTTP request through the self-hosted URL guard using ``session``."""
+    sender = getattr(session, method) if session is not None else getattr(requests, method)
+    return send_to_self_hosted(
+        sender,
+        url,
+        timeout=kwargs.pop("timeout", SELF_HOSTED_SYNC_TIMEOUT),
+        **kwargs,
+    )
+
+
+def _quantize_rating_x2(score) -> int | None:
+    """Convert Floppy's 0-10 score to Calibre's integer 1-10 rating (or None)."""
+    if score is None:
+        return None
+    try:
+        numeric = float(score)
+    except (TypeError, ValueError):
+        return None
+    if numeric <= 0:
+        return None
+    return max(1, min(10, round(numeric)))
+
+
+def _parse_rating(row: dict) -> float | None:
+    """Return Floppy's 0-10 score from a Calibre-Web ``/ajax/listbooks`` row."""
+    raw = row.get("ratings")
+    if raw in (None, "", []):
+        raw = row.get("rating")
+    if raw in (None, "", []):
+        return None
+    if isinstance(raw, list):
+        raw = raw[0] if raw else None
+    text = str(raw).strip()
+    if not text:
+        return None
+    if "," in text:
+        text = text.split(",", 1)[0].strip()
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    if value <= 0:
+        return None
+    # Calibre db.Ratings.rating is 0..10; clamp safely to Floppy's 0.5..10 scale.
+    return round(min(10.0, value), 1)
+
+
+def _parse_rating_x2(row: dict) -> int | None:
+    """Return the integer 1..10 Calibre rating for remote-state comparison."""
+    return _quantize_rating_x2(_parse_rating(row))
+
+
+def _parse_read_status(row: dict) -> str:
+    """Map Calibre-Web read status to Floppy's Book status."""
+    raw = row.get("read_status")
+    if isinstance(raw, bool):
+        return Status.COMPLETED.value if raw else Status.PLANNING.value
+    if isinstance(raw, (int, float)):
+        if int(raw) == CALIBRE_STATUS_FINISHED:
+            return Status.COMPLETED.value
+        if int(raw) == CALIBRE_STATUS_IN_PROGRESS:
+            return Status.IN_PROGRESS.value
+        return Status.PLANNING.value
+    normalized = str(raw or "").strip().lower()
+    if normalized in {"1", "true", "finished", "read"}:
+        return Status.COMPLETED.value
+    if normalized in {"2", "in_progress", "in progress", "reading"}:
+        return Status.IN_PROGRESS.value
+    return Status.PLANNING.value
+
+
+def _parse_authors(row: dict) -> list[str]:
+    """Return a clean list of author names from a Calibre-Web row."""
+    raw = row.get("authors")
+    if not raw:
+        return []
+    if isinstance(raw, list):
+        return [str(a).strip() for a in raw if str(a).strip()]
+    return [part.strip() for part in str(raw).split(" & ") if part.strip()]
+
+
+def _parse_isbn(row: dict) -> str:
+    """Extract the best ISBN-13 or ISBN-10 from a Calibre-Web row."""
+    candidates = []
+    for field in ("isbn", "identifiers"):
+        raw = row.get(field)
+        if not raw:
+            continue
+        text = " ".join(str(x) for x in raw) if isinstance(raw, list) else str(raw)
+        for match in _ISBN_TOKEN_RE.findall(text):
+            cleaned = clean_isbn(match)
+            if len(cleaned) in (ISBN10_LENGTH, ISBN13_LENGTH):
+                candidates.append(cleaned)
+    for candidate in candidates:
+        if len(candidate) == ISBN13_LENGTH:
+            return candidate
+    return candidates[0] if candidates else ""
+
+
+def _strip_html(value: str) -> str:
+    if not value:
+        return ""
+    return BeautifulSoup(str(value), "html.parser").get_text(" ", strip=True)
+
+
+def _encode_remote_state(status_value: str, rating_x2: int | None) -> str:
+    """Serialize remote status + rating for change detection."""
+    return json.dumps([status_value, rating_x2], separators=(",", ":"))
+
+
+def _decode_remote_state(state: str) -> tuple[str | None, int | None]:
+    """Deserialize ``link.remote_state`` into ``(status_value, rating_x2)``."""
+    if not state:
+        return None, None
+    try:
+        parsed = json.loads(state)
+    except ValueError:
+        return None, None
+    if isinstance(parsed, list) and len(parsed) == REMOTE_STATE_PARTS:
+        return parsed[0], parsed[1]
+    return None, None
+
+
+class CalibreWebClient:
+    """Authenticated HTTP client for Calibre-Web / Calibre-Web-Automated."""
+
+    def __init__(self, base_url: str, username: str, password: str):
+        """Initialize with server URL and Calibre-Web user credentials."""
+        self.base_url = base_url.rstrip("/")
+        self.username = username
+        self.password = password
+        self.session = requests.Session()
+        self.csrf_token = ""
+        self._logged_in = False
+
+    def _url(self, path: str) -> str:
+        return f"{self.base_url}/{path.lstrip('/')}"
+
+    def _call(self, method: str, path: str, **kwargs):
+        url = self._url(path)
+        try:
+            return _send_session_request(method, url, session=self.session, **kwargs)
+        except SelfHostedUrlError as error:
+            msg = f"Could not reach Calibre-Web: {error}"
+            raise MediaImportError(msg) from error
+        except requests.RequestException as error:
+            msg = f"Could not reach Calibre-Web ({type(error).__name__})"
+            raise MediaImportError(msg) from error
+
+    def login(self):
+        """Authenticate against Calibre-Web's ``/login`` form."""
+        login_page = self._call("get", "/login")
+        if login_page.status_code >= HTTPStatus.BAD_REQUEST:
+            msg = f"Calibre-Web login page failed ({login_page.status_code})"
+            raise MediaImportError(msg)
+
+        csrf = _extract_csrf_token(getattr(login_page, "text", ""))
+        form_data = {
+            "username": self.username,
+            "password": self.password,
+            "submit": "Log in",
+            "next": "/",
+        }
+        if csrf:
+            form_data["csrf_token"] = csrf
+
+        response = self._call("post", "/login", data=form_data)
+        if response.status_code in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
+            msg = "Calibre-Web username or password is invalid"
+            raise ConnectionAuthError(msg)
+        if response.status_code >= HTTPStatus.BAD_REQUEST:
+            msg = f"Calibre-Web login failed ({response.status_code})"
+            raise MediaImportError(msg)
+
+        final_path = urlsplit(getattr(response, "url", "") or "").path.rstrip("/")
+        body = getattr(response, "text", "") or ""
+        if final_path.endswith("/login") and (
+            "Wrong Username or Password" in body
+            or 'name="password"' in body
+            or 'action="/login"' in body
+        ):
+            msg = "Calibre-Web username or password is invalid"
+            raise ConnectionAuthError(msg)
+
+        new_csrf = _extract_csrf_token(body)
+        self.csrf_token = new_csrf or csrf
+        self._logged_in = True
+
+    def _ensure_logged_in(self):
+        if not self._logged_in:
+            self.login()
+
+    def _ajax_headers(self) -> dict[str, str]:
+        headers = {"X-Requested-With": "XMLHttpRequest"}
+        if self.csrf_token:
+            headers["X-CSRFToken"] = self.csrf_token
+        return headers
+
+    def _get_json(self, path: str, *, params=None):
+        self._ensure_logged_in()
+        response = self._call(
+            "get",
+            path,
+            params=params,
+            headers=self._ajax_headers(),
+        )
+        if response.status_code in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
+            msg = "Calibre-Web credentials are invalid or unauthorized"
+            raise ConnectionAuthError(msg)
+        final_path = urlsplit(getattr(response, "url", "") or "").path.rstrip("/")
+        if final_path.endswith("/login"):
+            msg = "Calibre-Web session was redirected to login"
+            raise ConnectionAuthError(msg)
+        if response.status_code >= HTTPStatus.BAD_REQUEST:
+            msg = f"Calibre-Web request failed ({response.status_code}) for {path}"
+            raise MediaImportError(msg)
+        try:
+            return response.json()
+        except ValueError as error:
+            msg = f"Calibre-Web returned an unreadable response for {path}"
+            raise MediaImportError(msg) from error
+
+    def healthcheck(self) -> dict:
+        """Verify server reachability and credentials."""
+        self.login()
+        payload = self._get_json(
+            "/ajax/listbooks",
+            params={"offset": 0, "limit": 1, "order": "asc"},
+        )
+        if not isinstance(payload, dict) or "rows" not in payload:
+            msg = "Calibre-Web returned an unexpected library response"
+            raise MediaImportError(msg)
+        return payload
+
+    def iter_books(self, page_size: int = PAGE_SIZE):
+        """Yield ``(row, total)`` for every book in the Calibre-Web library."""
+        offset = 0
+        while True:
+            payload = self._get_json(
+                "/ajax/listbooks",
+                params={"offset": offset, "limit": page_size, "order": "asc"},
+            )
+            rows = payload.get("rows") or []
+            total = int(payload.get("total") or payload.get("totalNotFiltered") or len(rows))
+            for row in rows:
+                yield row, total
+            offset += len(rows)
+            if not rows or offset >= total:
+                return
+
+    def set_read_status(
+        self,
+        book_id: int,
+        is_read: bool,
+        *,
+        current_remote_read: bool | None = None,
+    ):
+        """Push read/unread status for a Calibre-Web book."""
+        self._ensure_logged_in()
+        response = self._call(
+            "post",
+            "/ajax/editbooks/read_status",
+            json={
+                "pk": [int(book_id)],
+                "value": "True" if is_read else "False",
+                "multi": "False",
+            },
+            headers=self._ajax_headers(),
+        )
+        if response.status_code == HTTPStatus.FORBIDDEN:
+            # Non-editor accounts can still toggle their own read status.
+            if current_remote_read is not None and current_remote_read == is_read:
+                return
+            toggle = self._call(
+                "post",
+                f"/ajax/toggleread/{int(book_id)}",
+                headers=self._ajax_headers(),
+            )
+            if toggle.status_code in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
+                msg = "Calibre-Web rejected read status update"
+                raise ConnectionAuthError(msg)
+            if toggle.status_code >= HTTPStatus.BAD_REQUEST:
+                msg = f"Calibre-Web toggle read failed ({toggle.status_code})"
+                raise MediaImportError(msg)
+            return
+        if response.status_code == HTTPStatus.UNAUTHORIZED:
+            msg = "Calibre-Web credentials are invalid or unauthorized"
+            raise ConnectionAuthError(msg)
+        if response.status_code >= HTTPStatus.BAD_REQUEST:
+            msg = f"Calibre-Web read status update failed ({response.status_code})"
+            raise MediaImportError(msg)
+
+    def set_rating(self, book_id: int, score_0_to_10: float | None) -> int | None:
+        """Push a 0-10 Floppy score to Calibre-Web (0-5 half-star scale).
+
+        Returns the quantized Calibre integer rating (1-10) or None if cleared.
+        """
+        self._ensure_logged_in()
+        rating_x2 = _quantize_rating_x2(score_0_to_10)
+        value = f"{rating_x2 / 2:.1f}" if rating_x2 is not None else ""
+        response = self._call(
+            "post",
+            "/ajax/editbooks/rating",
+            json={
+                "pk": [int(book_id)],
+                "value": value,
+                "multi": "False",
+            },
+            headers=self._ajax_headers(),
+        )
+        if response.status_code == HTTPStatus.UNAUTHORIZED:
+            msg = "Calibre-Web credentials are invalid or unauthorized"
+            raise ConnectionAuthError(msg)
+        if response.status_code == HTTPStatus.FORBIDDEN:
+            logger.warning(
+                "calibreweb_rating_push_forbidden book_id=%s", book_id
+            )
+            return None
+        if response.status_code >= HTTPStatus.BAD_REQUEST:
+            msg = f"Calibre-Web rating update failed ({response.status_code})"
+            raise MediaImportError(msg)
+        return rating_x2
+
+
+def importer(identifier, user, mode):
+    """Import Calibre-Web books, statuses, and ratings for a user."""
+    return CalibreWebImporter(user).import_data()
+
+
+class CalibreWebImporter(ReadingServerImporter):
+    """Import library books, reading status, and ratings from Calibre-Web."""
+
+    service = "Calibre-Web"
+    account_attr = "calibreweb_account"
+    account_model = CalibreWebAccount
+    link_model = CalibreWebBookLink
+    link_field = "calibreweb_book_id"
+    client_class = CalibreWebClient
+
+    def __init__(self, user):
+        """Initialize importer with decrypted Calibre-Web credentials."""
+        self.user = user
+        try:
+            self.account = getattr(user, self.account_attr)
+        except self.account_model.DoesNotExist as error:
+            msg = f"Connect {self.service} before importing"
+            raise MediaImportError(msg) from error
+
+        try:
+            password = decrypt_or_raise(self.account.api_key)
+        except MediaImportError as error:
+            connection_health.record_failure(self.account, error, auth=True)
+            raise
+
+        self.client = self.client_class(
+            self.account.base_url,
+            self.account.username,
+            password,
+        )
+        self.warnings = []
+        from django.conf import settings
+
+        self.enable_provider_enrichment = not settings.TESTING
+
+    def sync(self, cutoff, counts, links):
+        """Import every Calibre-Web book whose remote state changed."""
+        server = self.client.base_url.lower()
+        with suppress_calibreweb_push():
+            for index, (row, total) in enumerate(self.client.iter_books(), 1):
+                import_progress.report(index, total, self.service)
+                book_id = row.get("id")
+                if book_id is None:
+                    counts["skipped"] += 1
+                    continue
+                key = f"{server}::{book_id}"
+                status_value = _parse_read_status(row)
+                rating_x2 = _parse_rating_x2(row)
+                state = _encode_remote_state(status_value, rating_x2)
+                link = links.get(key)
+                if link and link.remote_state == state:
+                    counts["skipped"] += 1
+                    continue
+                self._import_book(
+                    row, int(book_id), key, status_value, state, links, counts
+                )
+
+    def _import_book(self, row, remote_book_id, key, status_value, state, links, counts):
+        """Resolve one book, write tracking + collection, and save link state."""
+        title = str(row.get("title") or f"Calibre-Web {remote_book_id}").strip()
+        prev_link = links.get(key)
+        prev_status, prev_rating_x2 = _decode_remote_state(
+            prev_link.remote_state if prev_link else ""
+        )
+        written = []
+
+        def write(item):
+            result = self._write_book(
+                item,
+                row,
+                status_value=status_value,
+                prev_status=prev_status,
+                prev_rating_x2=prev_rating_x2,
+            )
+            CollectionEntry.objects.get_or_create(user=self.user, item=item)
+            written.append(item)
+            return result
+
+        # Link creation in ReadingServerImporter needs remote_book_id on the link.
+        if prev_link is None:
+            item = retry_on_lock(lambda: self._resolve_book(row, title))
+            if item is None:
+                self.warnings.append(f"Could not match {self.service} item {title}")
+                counts["skipped"] += 1
+                return
+            links[key] = retry_on_lock(
+                lambda: CalibreWebBookLink.objects.update_or_create(
+                    user=self.user,
+                    calibreweb_book_id=key,
+                    defaults={
+                        "item": item,
+                        "remote_book_id": remote_book_id,
+                    },
+                )
+            )[0]
+
+        self.import_entry(
+            links,
+            key,
+            title,
+            counts,
+            MediaTypes.BOOK,
+            lambda: self._resolve_book(row, title),
+            write,
+        )
+        if not written:
+            return
+        link = links[key]
+        update_fields = ["remote_state"]
+        link.remote_state = state
+        if link.remote_book_id != remote_book_id:
+            link.remote_book_id = remote_book_id
+            update_fields.append("remote_book_id")
+        retry_on_lock(lambda: link.save(update_fields=update_fields))
+
+    def _resolve_book(self, row, title):
+        """Match Hardcover / Open Library first, then fall back to local CWA item."""
+        authors = _parse_authors(row)
+        isbn = _parse_isbn(row)
+
+        try:
+            if isbn and self.account.create_missing and self.enable_provider_enrichment:
+                existing = self._resolve_by_isbn(title, authors, isbn)
+            else:
+                existing = self.resolve_book_item(title, authors, isbn)
+        except services.ProviderAPIError:
+            return None
+
+        if existing or not self.account.create_missing:
+            return existing
+
+        item = self.manual_item(MediaTypes.BOOK, title)
+        item.authors = authors
+        item.isbn = [isbn] if isbn else []
+        item.format = "ebook"
+        publisher = str(row.get("publishers") or "").strip()
+        if publisher and hasattr(item, "publisher"):
+            item.publisher = publisher
+        synopsis = _strip_html(row.get("comments") or "")
+        if synopsis and hasattr(item, "synopsis"):
+            item.synopsis = synopsis
+        save_fields = ["authors", "isbn", "format"]
+        if publisher and hasattr(item, "publisher"):
+            save_fields.append("publisher")
+        if synopsis and hasattr(item, "synopsis"):
+            save_fields.append("synopsis")
+        item.save(update_fields=save_fields)
+        self._library_items.append(item)
+        return item
+
+    def _resolve_by_isbn(self, title, authors, isbn):
+        """Match existing library first, then query Hardcover / Open Library by ISBN."""
+        for item in self._library_items:
+            if isbn in {clean_isbn(value) for value in item.isbn or []}:
+                return item
+        existing = self._find_existing_library_item(title, authors)
+        if existing:
+            return existing
+        resolved = self._provider_edition(isbn) or BookResolver({}).resolve(
+            title,
+            authors,
+            isbn,
+        )
+        if not resolved:
+            return None
+        source, media_id, metadata = resolved
+        return self._upsert_provider_item(source, str(media_id), title, metadata)
+
+    def _provider_edition(self, isbn):
+        """Return the Hardcover or Open Library record carrying this exact ISBN."""
+        core = isbn[3:12] if isbn.startswith("978") else None
+        for source in (Sources.HARDCOVER.value, Sources.OPENLIBRARY.value):
+            try:
+                results = services.search(MediaTypes.BOOK.value, isbn, 1, source)
+                for result in (results.get("results") or [])[:3]:
+                    found_source = result.get("source") or source
+                    media_id = str(result["media_id"])
+                    metadata = services.get_media_metadata(
+                        MediaTypes.BOOK.value,
+                        media_id,
+                        found_source,
+                    )
+                    for value in (metadata.get("details") or {}).get("isbn") or []:
+                        found = clean_isbn(value)
+                        if found == isbn or (
+                            len(found) == ISBN10_LENGTH and found[:9] == core
+                        ):
+                            return found_source, media_id, metadata
+            except services.ProviderAPIError as error:
+                logger.debug("Calibre-Web ISBN lookup failed: %s", error)
+        return None
+
+    def _write_book(self, item, row, *, status_value, prev_status, prev_rating_x2):
+        """Save one book's status and rating; return True/False/None."""
+        existing = app.models.Book.objects.filter(user=self.user, item=item).first()
+        completed = status_value == Status.COMPLETED.value
+        rating = _parse_rating(row)
+        rating_x2 = _parse_rating_x2(row)
+        now = timezone.now()
+
+        if completed:
+            progress = (
+                existing.progress
+                if existing and existing.status == Status.COMPLETED.value
+                else (item.number_of_pages or (existing.progress if existing else 0))
+            )
+        elif status_value == Status.PLANNING.value:
+            progress = 0
+        else:
+            progress = existing.progress if existing else 0
+
+        defaults = {
+            "progress": progress,
+            "status": status_value,
+            "end_date": (
+                (existing.end_date if existing else None) or now
+                if completed
+                else (existing.end_date if existing else None)
+            ),
+        }
+        if existing is not None and prev_status == status_value:
+            # Remote status didn't change; preserve any local status edit.
+            defaults["status"] = existing.status
+            defaults["progress"] = existing.progress
+            defaults["end_date"] = existing.end_date
+        else:
+            defaults = keep_held_status(existing, defaults, now)
+
+        if rating is not None and (
+            existing is None
+            or existing.score is None
+            or prev_rating_x2 != rating_x2
+        ):
+            defaults["score"] = rating
+
+        if existing and all(
+            getattr(existing, field) == value for field, value in defaults.items()
+        ):
+            return None
+
+        import_run_id = import_progress.get_current_import_run_id()
+        if import_run_id:
+            defaults["import_run_id"] = import_run_id
+
+        app.models.Book.objects.update_or_create(
+            user=self.user,
+            item=item,
+            defaults=defaults,
+            create_defaults={**defaults, "entry_source": ENTRY_SOURCE},
+        )
+        return existing is None
+
+
+def push_book_to_calibreweb(book_id: int, *, clear_score: bool = False) -> bool:
+    """Push a Floppy Book's status and rating back to Calibre-Web.
+
+    Returns True if anything was pushed to Calibre-Web, False otherwise.
+    """
+    book = (
+        app.models.Book.objects.select_related("user", "item")
+        .filter(pk=book_id)
+        .first()
+    )
+    if book is None:
+        return False
+
+    try:
+        account = book.user.calibreweb_account
+    except CalibreWebAccount.DoesNotExist:
+        return False
+
+    if not account.is_connected or not account.sync_to_calibreweb:
+        return False
+
+    link = (
+        CalibreWebBookLink.objects.filter(user=book.user, item=book.item)
+        .order_by("-linked_at")
+        .first()
+    )
+    if link is None:
+        return False
+
+    try:
+        password = decrypt_or_raise(account.api_key)
+    except MediaImportError as error:
+        connection_health.record_failure(account, error, auth=True)
+        return False
+
+    prev_status, prev_rating_x2 = _decode_remote_state(link.remote_state)
+    prev_is_read = prev_status == Status.COMPLETED.value if prev_status else None
+
+    target_is_read = book.status == Status.COMPLETED.value
+    target_status = (
+        Status.COMPLETED.value
+        if target_is_read
+        else (
+            Status.IN_PROGRESS.value
+            if book.status == Status.IN_PROGRESS.value
+            else Status.PLANNING.value
+        )
+    )
+    target_score = None if clear_score else book.score
+    target_rating_x2 = _quantize_rating_x2(target_score)
+
+    status_changed = prev_is_read is None or prev_is_read != target_is_read
+    rating_changed = (
+        (clear_score and prev_rating_x2 is not None)
+        or (target_rating_x2 is not None and target_rating_x2 != prev_rating_x2)
+    )
+    if not status_changed and not rating_changed:
+        return False
+
+    client = CalibreWebClient(account.base_url, account.username, password)
+    pushed_rating_x2 = prev_rating_x2
+    try:
+        if status_changed:
+            client.set_read_status(
+                link.remote_book_id,
+                target_is_read,
+                current_remote_read=prev_is_read,
+            )
+        if rating_changed:
+            pushed_rating_x2 = client.set_rating(link.remote_book_id, target_score)
+    except ConnectionAuthError as error:
+        connection_health.record_failure(account, error, auth=True)
+        return False
+    except MediaImportError as error:
+        connection_health.record_failure(account, error, auth=False)
+        return False
+
+    link.remote_state = _encode_remote_state(target_status, pushed_rating_x2)
+    retry_on_lock(lambda: link.save(update_fields=["remote_state"]))
+    return True

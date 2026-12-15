@@ -678,6 +678,82 @@ class BookOrbitBookLink(models.Model):
         return f"BookOrbitBookLink({self.user.username}, {self.bookorbit_book_id})"
 
 
+class CalibreWebAccount(ReadingServerAccount):
+    """Store Calibre-Web / Calibre-Web-Automated connection settings and sync state."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="calibreweb_account",
+    )
+    username = models.CharField(
+        max_length=255,
+        help_text="Calibre-Web username",
+    )
+    sync_to_calibreweb = models.BooleanField(
+        default=True,
+        help_text="Push Floppy reading status and ratings back to Calibre-Web",
+    )
+
+    class Meta:
+        """Model options."""
+
+        verbose_name = "Calibre-Web account"
+        verbose_name_plural = "Calibre-Web accounts"
+
+    def __str__(self):
+        """Readable representation."""
+        return f"CalibreWebAccount({self.user.username})"
+
+    @property
+    def is_connected(self):
+        """Return True when the account appears connected."""
+        return (
+            bool(self.base_url and self.username and self.api_key)
+            and not self.connection_broken
+        )
+
+
+class CalibreWebBookLink(models.Model):
+    """Remember a Calibre-Web book's Floppy item and last synced state."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="calibreweb_book_links",
+    )
+    calibreweb_book_id = models.CharField(
+        max_length=255,
+        help_text="Server URL and the book's id on that server",
+    )
+    remote_book_id = models.PositiveIntegerField(
+        help_text="Numeric Calibre book id on the server",
+    )
+    item = models.ForeignKey(
+        "app.Item",
+        on_delete=models.CASCADE,
+        related_name="calibreweb_book_links",
+    )
+    remote_state = models.TextField(blank=True, default="")
+    linked_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        """Model options."""
+
+        verbose_name = "Calibre-Web book link"
+        verbose_name_plural = "Calibre-Web book links"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "calibreweb_book_id"],
+                name="integrations_calibrewebbooklink_unique_user_book",
+            ),
+        ]
+
+    def __str__(self):
+        """Readable representation."""
+        return f"CalibreWebBookLink({self.user.username}, {self.calibreweb_book_id})"
+
+
 class KavitaAccount(ReadingServerAccount):
     """Store Kavita connection settings and sync state for a user."""
 

@@ -67,6 +67,7 @@ from integrations.imports.audiobookshelf import (
     AudiobookshelfClient,
 )
 from integrations.imports.bookorbit import BookOrbitClient
+from integrations.imports.calibreweb import CalibreWebClient
 from integrations.imports.kapowarr import KapowarrClient
 from integrations.imports.kavita import KavitaClient
 from integrations.imports.komga import KomgaClient
@@ -127,6 +128,7 @@ from integrations.match_corrections import (
 from integrations.models import (
     AudiobookshelfAccount,
     BookOrbitAccount,
+    CalibreWebAccount,
     CollectionSourceState,
     ExternalReference,
     ExternalReferenceReviewStatus,
@@ -2830,6 +2832,74 @@ def import_bookorbit(request):
     """Queue a BookOrbit sync now."""
     return _reading_server_sync_now(
         request, "BookOrbit", "bookorbit_account", tasks.import_bookorbit
+    )
+
+
+@require_POST
+def calibreweb_connect(request):
+    """Connect Calibre-Web using its server URL, username, and password."""
+    base_url = request.POST.get("base_url", "").strip()
+    username = request.POST.get("username", "").strip()
+    password = request.POST.get("password", "").strip()
+
+    if not base_url or not username or not password:
+        messages.error(
+            request, "Calibre-Web server URL, username, and password are required."
+        )
+        return _integration_redirect(request)
+
+    try:
+        CalibreWebClient(base_url, username, password).healthcheck()
+    except Exception as exc:
+        messages.error(request, f"Failed to connect to Calibre-Web: {exc}")
+        return _integration_redirect(request)
+
+    interval = _sync_interval(request, CalibreWebAccount)
+    sync_back_raw = request.POST.get("sync_to_calibreweb", "on")
+    sync_to_calibreweb = str(sync_back_raw).strip().lower() not in {
+        "0",
+        "false",
+        "off",
+        "no",
+    }
+
+    def _connect():
+        CalibreWebAccount.objects.update_or_create(
+            user=request.user,
+            defaults={
+                "base_url": base_url,
+                "username": username,
+                "api_key": helpers.encrypt(password),
+                "sync_interval_minutes": interval,
+                "sync_to_calibreweb": sync_to_calibreweb,
+                "connection_broken": False,
+                "last_error_message": "",
+            },
+        )
+        _ensure_recurring_import_schedule(request.user, "Calibre-Web", interval)
+
+    _run_with_lock_retry("connect Calibre-Web", _connect)
+    if (
+        _queue_task_or_message(
+            request, tasks.import_calibreweb, user_id=request.user.id, mode="new"
+        )
+        is not False
+    ):
+        messages.success(request, "Connected Calibre-Web. Initial import queued.")
+    return _integration_redirect(request, connected_slug="calibreweb")
+
+
+@require_POST
+def calibreweb_disconnect(request):
+    """Disconnect Calibre-Web."""
+    return _reading_server_disconnect(request, "Calibre-Web", CalibreWebAccount)
+
+
+@require_POST
+def import_calibreweb(request):
+    """Queue a Calibre-Web sync now."""
+    return _reading_server_sync_now(
+        request, "Calibre-Web", "calibreweb_account", tasks.import_calibreweb
     )
 
 

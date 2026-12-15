@@ -184,6 +184,10 @@ ACCOUNT_CONNECTIONS = {
     "bookorbit": ("Connect BookOrbit", (("base_url", "Server URL", "url", "https://bookorbit.example.com", True),
                                         ("api_key", "API Key", "password", "bok_...", True),
                                         ("sync_interval_minutes", "Sync every", "select", "", True, SYNC_INTERVALS))),
+    "calibreweb": ("Connect Calibre-Web", (("base_url", "Server URL", "url", "https://calibre.example.com", True),
+                                           ("username", "Username", "text", "Calibre-Web username", True),
+                                           ("password", "Password", "password", "Calibre-Web password", True),
+                                           ("sync_interval_minutes", "Sync every", "select", "", True, SYNC_INTERVALS))),
     "komga": ("Connect Komga", (("base_url", "Server URL", "url", "https://komga.example.com", True),
                                 ("api_key", "API Key", "password", "Komga API key", True),
                                 ("sync_interval_minutes", "Sync every", "select", "", True, SYNC_INTERVALS))),
@@ -205,6 +209,10 @@ CONNECTION_HELP = {
     "bookorbit": {
         "disconnected": "In BookOrbit 3.8 or newer, open Settings, You, API keys. Create a Read key and set Expires to Never.",
         "attention": "BookOrbit rejected the key. It may have expired. Enter a new key to reconnect.",
+    },
+    "calibreweb": {
+        "disconnected": "Enter your Calibre-Web or Calibre-Web-Automated server URL, username, and password (or app password). Books, reading status, and ratings sync in both directions.",
+        "attention": "Calibre-Web rejected the credentials. Re-enter your username and password to reconnect.",
     },
 }
 
@@ -501,6 +509,17 @@ def provider_detail(request, slug):
                     _("Connect this provider before starting an import."),
                 "label": _("Sync now") if connected else _("Open Connection"),
                 "action": reverse("import_bookorbit") if connected else "",
+                "href": "" if connected else reverse("provider_detail", args=[slug]) + "?tab=connection",
+                "csrf": get_token(request), "next": request.get_full_path(),
+            }
+        if slug == "calibreweb":
+            account = context.get("calibreweb_account")
+            connected = bool(account and account.is_connected)
+            context["account_import_action"] = {
+                "description": _("Sync books, reading status, and ratings with your Calibre-Web server.") if connected else
+                    _("Connect this provider before starting an import."),
+                "label": _("Sync now") if connected else _("Open Connection"),
+                "action": reverse("import_calibreweb") if connected else "",
                 "href": "" if connected else reverse("provider_detail", args=[slug]) + "?tab=connection",
                 "csrf": get_token(request), "next": request.get_full_path(),
             }

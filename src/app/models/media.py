@@ -1218,6 +1218,45 @@ class Book(Media):
         help_text="Minutes spent reading, added up from check-ins or entered by hand.",
     )
 
+    @serialized_state_write
+    def save(self, *args, **kwargs):
+        """Save the book instance, then queue a Calibre-Web push if relevant."""
+        should_sync = (
+            self.tracker.has_changed("status")
+            or self.tracker.has_changed("score")
+        )
+        clear_score = self._score_cleared()
+        super().save(*args, **kwargs)
+        if should_sync:
+            self._queue_calibreweb_sync(clear_score=clear_score)
+
+    def _queue_calibreweb_sync(self, clear_score=False):
+        """Queue an async push of this book's status and rating to Calibre-Web."""
+        from integrations.imports.calibreweb import is_push_suppressed
+        from integrations.models import CalibreWebAccount
+        from integrations.tasks import sync_calibreweb_book
+
+        if is_push_suppressed():
+            return
+        if not CalibreWebAccount.objects.filter(
+            user_id=self.user_id,
+            sync_to_calibreweb=True,
+            connection_broken=False,
+        ).exists():
+            return
+
+        def send():
+            try:
+                sync_calibreweb_book.delay(book_id=self.pk, clear_score=clear_score)
+            except Exception as error:
+                logger.warning(
+                    "calibreweb_sync_enqueue_failed book_id=%s error=%s",
+                    self.pk,
+                    error,
+                )
+
+        transaction.on_commit(send)
+
     @property
     def formatted_progress(self):
         """Return progress formatted by book format: time for audiobooks, pages otherwise."""

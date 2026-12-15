@@ -231,6 +231,10 @@ SOURCES_CONFIG = {
         "name": "BookOrbit",
         "logo": static("img/bookorbit-logo.svg"),
     },
+    "calibreweb": {
+        "name": "Calibre-Web",
+        "logo": static("img/calibreweb-logo.svg"),
+    },
     "komga": {
         "name": "Komga",
         "logo": static("img/komga-logo.svg"),

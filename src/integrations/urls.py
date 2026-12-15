@@ -234,6 +234,21 @@ urlpatterns = [
         name="import_bookorbit",
     ),
     path(
+        "import/calibreweb/connect",
+        views.calibreweb_connect,
+        name="calibreweb_connect",
+    ),
+    path(
+        "import/calibreweb/disconnect",
+        views.calibreweb_disconnect,
+        name="calibreweb_disconnect",
+    ),
+    path(
+        "import/calibreweb",
+        views.import_calibreweb,
+        name="import_calibreweb",
+    ),
+    path(
         "import/komga/connect",
         views.komga_connect,
         name="komga_connect",

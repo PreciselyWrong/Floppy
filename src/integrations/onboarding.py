@@ -173,6 +173,19 @@ ONBOARDING_SOURCES: tuple[OnboardingSource, ...] = (
         connect_fields=(("base_url", "Server URL", "url"), ("api_key", "API Key", "password")),
     ),
     OnboardingSource(
+        "calibreweb",
+        (BOOK,),
+        "host_url",
+        "calibreweb_account",
+        tags=("reading",),
+        connect_url_name="calibreweb_connect",
+        connect_fields=(
+            ("base_url", "Server URL", "url"),
+            ("username", "Username", "text"),
+            ("password", "Password", "password"),
+        ),
+    ),
+    OnboardingSource(
         "komga",
         (BOOK, COMIC),
         "host_url",

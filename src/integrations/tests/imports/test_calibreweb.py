@@ -1,0 +1,383 @@
+"""Tests for the Calibre-Web / Calibre-Web-Automated bidirectional sync."""
+
+from decimal import Decimal
+from unittest.mock import MagicMock, patch
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.urls import reverse
+from django_celery_beat.models import PeriodicTask
+
+from app.models import (
+    Book,
+    CollectionEntry,
+    Item,
+    MediaTypes,
+    Sources,
+    Status,
+)
+from integrations.imports import calibreweb, helpers
+from integrations.imports.helpers import ConnectionAuthError
+from integrations.models import CalibreWebAccount, CalibreWebBookLink
+
+
+def _cwa_row(
+    book_id,
+    *,
+    title=None,
+    authors="Frank Herbert",
+    read_status=False,
+    ratings="",
+    isbn="",
+    identifiers="",
+    publishers="Chilton Books",
+    comments="<p>Desert planet.</p>",
+    **overrides,
+):
+    row = {
+        "id": book_id,
+        "title": title or f"Book {book_id}",
+        "authors": authors,
+        "read_status": read_status,
+        "ratings": ratings,
+        "isbn": isbn,
+        "identifiers": identifiers,
+        "publishers": publishers,
+        "comments": comments,
+        "has_cover": 1,
+    }
+    row.update(overrides)
+    return row
+
+
+def _response(payload=None, *, status_code=200, text="", url="https://cwa.local/"):
+    response = MagicMock()
+    response.status_code = status_code
+    response.text = text
+    response.url = url
+    if payload is not None:
+        response.json.return_value = payload
+    else:
+        response.json.side_effect = ValueError("No JSON")
+    return response
+
+
+class CalibreWebClientTests(TestCase):
+    """Cover login, pagination, and write-back HTTP calls."""
+
+    def test_healthcheck_logs_in_with_csrf_and_checks_listbooks(self):
+        calls = []
+
+        def fake_request(method, url, **kwargs):
+            calls.append((method, url, kwargs))
+            if url.endswith("/login") and method == "get":
+                return _response(
+                    text='<form><input type="hidden" name="csrf_token" value="tok123"></form>',
+                    url="https://cwa.local/login",
+                )
+            if url.endswith("/login") and method == "post":
+                return _response(
+                    text='<meta name="csrf-token" content="tok456"><html>Home</html>',
+                    url="https://cwa.local/",
+                )
+            if "/ajax/listbooks" in url:
+                return _response({"total": 2, "rows": [_cwa_row(1)]}, url=url)
+            raise AssertionError(f"Unexpected call: {method} {url}")
+
+        with patch.object(calibreweb, "_send_session_request", side_effect=fake_request):
+            client = calibreweb.CalibreWebClient("https://cwa.local", "alice", "secret")
+            info = client.healthcheck()
+
+        self.assertEqual(info["total"], 2)
+        post_call = calls[1]
+        self.assertEqual(post_call[0], "post")
+        self.assertEqual(post_call[2]["data"]["csrf_token"], "tok123")
+        self.assertEqual(post_call[2]["data"]["username"], "alice")
+        self.assertEqual(post_call[2]["data"]["password"], "secret")
+
+    def test_invalid_login_raises_connection_auth_error(self):
+        def fake_request(method, url, **kwargs):
+            if url.endswith("/login") and method == "get":
+                return _response(text='<input name="csrf_token" value="tok">', url=url)
+            if url.endswith("/login") and method == "post":
+                return _response(
+                    text='<form action="/login">Wrong Username or Password</form>',
+                    url="https://cwa.local/login",
+                )
+            raise AssertionError(f"Unexpected call: {method} {url}")
+
+        with patch.object(calibreweb, "_send_session_request", side_effect=fake_request):
+            client = calibreweb.CalibreWebClient("https://cwa.local", "alice", "wrong")
+            with self.assertRaises(ConnectionAuthError):
+                client.healthcheck()
+
+    def test_set_read_status_falls_back_to_toggleread_on_403(self):
+        calls = []
+
+        def fake_request(method, url, **kwargs):
+            calls.append((method, url, kwargs))
+            if url.endswith("/login") and method == "get":
+                return _response(text='<input name="csrf_token" value="t1">', url=url)
+            if url.endswith("/login") and method == "post":
+                return _response(text="ok", url="https://cwa.local/")
+            if url.endswith("/ajax/editbooks/read_status"):
+                return _response(status_code=403, text="Forbidden", url=url)
+            if url.endswith("/ajax/toggleread/42"):
+                return _response(status_code=200, text="", url=url)
+            raise AssertionError(f"Unexpected call: {method} {url}")
+
+        with patch.object(calibreweb, "_send_session_request", side_effect=fake_request):
+            client = calibreweb.CalibreWebClient("https://cwa.local", "alice", "secret")
+            client.set_read_status(42, True, current_remote_read=False)
+
+        self.assertTrue(any(url.endswith("/ajax/toggleread/42") for _, url, _ in calls))
+
+    def test_set_rating_sends_half_star_scale_and_clears_when_none(self):
+        payloads = []
+
+        def fake_request(method, url, **kwargs):
+            if url.endswith("/login") and method == "get":
+                return _response(text='<input name="csrf_token" value="t1">', url=url)
+            if url.endswith("/login") and method == "post":
+                return _response(text="ok", url="https://cwa.local/")
+            if url.endswith("/ajax/editbooks/rating"):
+                payloads.append(kwargs.get("json"))
+                return _response({"success": True}, url=url)
+            raise AssertionError(f"Unexpected call: {method} {url}")
+
+        with patch.object(calibreweb, "_send_session_request", side_effect=fake_request):
+            client = calibreweb.CalibreWebClient("https://cwa.local", "alice", "secret")
+            quantized = client.set_rating(42, 8.7)
+            cleared = client.set_rating(42, None)
+
+        self.assertEqual(quantized, 9)
+        self.assertIsNone(cleared)
+        self.assertEqual(payloads[0], {"pk": [42], "value": "4.5", "multi": "False"})
+        self.assertEqual(payloads[1], {"pk": [42], "value": "", "multi": "False"})
+
+
+class CalibreWebImporterTests(TestCase):
+    """Cover CWA -> Floppy import and Floppy -> CWA bidirectional push."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="cwa-user")
+        self.account = CalibreWebAccount.objects.create(
+            user=self.user,
+            base_url="https://cwa.local/",
+            username="alice",
+            api_key=helpers.encrypt("secret"),
+            sync_to_calibreweb=True,
+        )
+
+    def test_imports_all_books_with_statuses_ratings_and_collection(self):
+        rows = [
+            _cwa_row(1, title="Dune", authors="Frank Herbert", read_status=False, ratings=""),
+            _cwa_row(2, title="Hyperion", authors="Dan Simmons", read_status=True, ratings="8"),
+            _cwa_row(3, title="Neuromancer", authors="William Gibson", read_status=2, ratings="9"),
+        ]
+        with (
+            patch.object(
+                calibreweb.CalibreWebClient,
+                "iter_books",
+                return_value=[(row, len(rows)) for row in rows],
+            ),
+            patch("integrations.tasks.sync_calibreweb_book.delay") as mock_push,
+        ):
+            counts, warnings = calibreweb.importer(None, self.user, "new")
+
+        self.assertEqual(warnings, "")
+        self.assertEqual(counts["book"], 3)
+        self.assertEqual(counts["created"], 3)
+        mock_push.assert_not_called()
+
+        books = {b.item.title: b for b in Book.objects.filter(user=self.user).select_related("item")}
+        self.assertEqual(books["Dune"].status, Status.PLANNING.value)
+        self.assertIsNone(books["Dune"].score)
+        self.assertEqual(books["Hyperion"].status, Status.COMPLETED.value)
+        self.assertEqual(books["Hyperion"].score, Decimal("8.0"))
+        self.assertEqual(books["Neuromancer"].status, Status.IN_PROGRESS.value)
+        self.assertEqual(books["Neuromancer"].score, Decimal("9.0"))
+
+        self.assertEqual(CollectionEntry.objects.filter(user=self.user).count(), 3)
+        self.assertEqual(CalibreWebBookLink.objects.filter(user=self.user).count(), 3)
+
+    def test_second_sync_skips_unchanged_books_and_keeps_local_edits(self):
+        rows = [_cwa_row(1, title="Dune", read_status=False, ratings="")]
+        with patch.object(
+            calibreweb.CalibreWebClient,
+            "iter_books",
+            return_value=[(rows[0], 1)],
+        ):
+            calibreweb.importer(None, self.user, "new")
+
+        # User edits locally (without pushing in this unit test)
+        book = Book.objects.get(user=self.user)
+        with patch("integrations.tasks.sync_calibreweb_book.delay"):
+            book.status = Status.PAUSED.value
+            book.save()
+
+        with patch.object(
+            calibreweb.CalibreWebClient,
+            "iter_books",
+            return_value=[(rows[0], 1)],
+        ):
+            counts, _ = calibreweb.importer(None, self.user, "new")
+
+        self.assertEqual(counts.get("skipped"), 1)
+        book.refresh_from_db()
+        self.assertEqual(book.status, Status.PAUSED.value)
+
+    def test_matches_provider_by_isbn_before_manual_fallback(self):
+        row = _cwa_row(
+            10,
+            title="Dune",
+            authors="Frank Herbert",
+            identifiers="isbn:9780441172719",
+            read_status=True,
+            ratings="10",
+        )
+        metadata = {
+            "media_id": "hc-42",
+            "title": "Dune",
+            "image": "https://img.example/dune.jpg",
+            "details": {"isbn": ["9780441172719"], "author": ["Frank Herbert"]},
+        }
+        importer = calibreweb.CalibreWebImporter(self.user)
+        importer.enable_provider_enrichment = True
+
+        with (
+            patch.object(importer.client, "iter_books", return_value=[(row, 1)]),
+            patch.object(
+                importer,
+                "_provider_edition",
+                return_value=(Sources.HARDCOVER.value, "hc-42", metadata),
+            ),
+        ):
+            counts, _ = importer.import_data()
+
+        self.assertEqual(counts["created"], 1)
+        item = Item.objects.get(source=Sources.HARDCOVER.value, media_id="hc-42")
+        self.assertEqual(item.title, "Dune")
+
+    def test_saving_linked_book_enqueues_and_pushes_status_and_rating_without_rounding_loop(self):
+        row = _cwa_row(7, title="Hyperion", read_status=False, ratings="")
+        with patch.object(
+            calibreweb.CalibreWebClient,
+            "iter_books",
+            return_value=[(row, 1)],
+        ):
+            calibreweb.importer(None, self.user, "new")
+
+        book = Book.objects.get(user=self.user)
+        with patch("integrations.tasks.sync_calibreweb_book.delay") as mock_delay:
+            with self.captureOnCommitCallbacks(execute=True):
+                book.status = Status.COMPLETED.value
+                book.score = 8.7
+                book.save()
+
+        mock_delay.assert_called_once_with(book_id=book.pk, clear_score=False)
+
+        with (
+            patch.object(calibreweb.CalibreWebClient, "set_read_status") as mock_status,
+            patch.object(
+                calibreweb.CalibreWebClient, "set_rating", return_value=9
+            ) as mock_rating,
+        ):
+            calibreweb.push_book_to_calibreweb(book.pk, clear_score=False)
+
+        mock_status.assert_called_once_with(7, True, current_remote_read=False)
+        mock_rating.assert_called_once_with(7, Decimal("8.7"))
+
+        # Next inbound sync sees quantized rating "9" from CWA and must NOT overwrite 8.7
+        updated_row = _cwa_row(7, title="Hyperion", read_status=True, ratings="9")
+        with patch.object(
+            calibreweb.CalibreWebClient,
+            "iter_books",
+            return_value=[(updated_row, 1)],
+        ):
+            counts, _ = calibreweb.importer(None, self.user, "new")
+
+        self.assertEqual(counts.get("skipped"), 1)
+        book.refresh_from_db()
+        self.assertEqual(book.score, Decimal("8.7"))
+
+    def test_sync_to_calibreweb_disabled_does_not_enqueue_push(self):
+        self.account.sync_to_calibreweb = False
+        self.account.save(update_fields=["sync_to_calibreweb"])
+
+        row = _cwa_row(8, title="Foundation", read_status=False, ratings="")
+        with patch.object(
+            calibreweb.CalibreWebClient,
+            "iter_books",
+            return_value=[(row, 1)],
+        ):
+            calibreweb.importer(None, self.user, "new")
+
+        book = Book.objects.get(user=self.user)
+        with patch("integrations.tasks.sync_calibreweb_book.delay") as mock_delay:
+            with self.captureOnCommitCallbacks(execute=True):
+                book.status = Status.COMPLETED.value
+                book.save()
+
+        mock_delay.assert_not_called()
+
+
+class CalibreWebViewTests(TestCase):
+    """Cover connect, disconnect, and manual sync views."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="cwa-view-user", password="password123"
+        )
+        self.client.force_login(self.user)
+
+    def test_connect_and_disconnect_manage_account_and_periodic_task(self):
+        with (
+            patch.object(
+                calibreweb.CalibreWebClient,
+                "healthcheck",
+                return_value={"total": 5, "rows": []},
+            ),
+            patch("integrations.tasks.import_calibreweb.delay") as mock_import,
+        ):
+            response = self.client.post(
+                reverse("calibreweb_connect"),
+                {
+                    "base_url": "https://cwa.local",
+                    "username": "alice",
+                    "password": "secret",
+                    "sync_interval_minutes": "30",
+                    "sync_to_calibreweb": "on",
+                },
+            )
+
+        self.assertEqual(response.status_code, 302)
+        account = CalibreWebAccount.objects.get(user=self.user)
+        self.assertEqual(account.username, "alice")
+        self.assertEqual(helpers.decrypt(account.api_key), "secret")
+        self.assertEqual(account.sync_interval_minutes, 30)
+        self.assertTrue(account.sync_to_calibreweb)
+        mock_import.assert_called_once_with(user_id=self.user.id, mode="new")
+        self.assertTrue(
+            PeriodicTask.objects.filter(
+                task="Import from Calibre-Web (Recurring)"
+            ).exists()
+        )
+
+        response = self.client.post(reverse("calibreweb_disconnect"))
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(CalibreWebAccount.objects.filter(user=self.user).exists())
+        self.assertFalse(
+            PeriodicTask.objects.filter(
+                task="Import from Calibre-Web (Recurring)"
+            ).exists()
+        )
+
+    def test_provider_detail_renders_all_tabs(self):
+        for tab in ("overview", "connection", "import"):
+            with self.subTest(tab=tab):
+                response = self.client.get(
+                    reverse("provider_detail", args=["calibreweb"]),
+                    {"tab": tab},
+                )
+                self.assertEqual(response.status_code, 200)
