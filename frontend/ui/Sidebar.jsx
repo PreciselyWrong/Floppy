@@ -165,7 +165,10 @@ function HoverRow({ active, palette, rowActions = 'always', children, actions, s
     style={[styles.row, style, { borderTopLeftRadius: palette.radius, borderTopRightRadius: palette.radius,
         borderBottomLeftRadius: palette.radius, borderBottomRightRadius: palette.radius, minHeight: palette.navRowHeight, overflow: 'hidden' },
       hovered && !active && { backgroundColor: palette.hoverDim },
-      active && { backgroundColor: palette.border }]}>
+      active && {
+        backgroundColor: palette.activeBg || palette.border,
+        ...(palette.activeBorder ? { borderWidth: 1, borderColor: palette.activeBorder } : {}),
+      }]}>
     {children}
     {actions ? <View {...focusProps}
       style={[styles.rowActions, { opacity: visible ? 1 : 0 }]}>{actions}</View> : null}

@@ -32,6 +32,9 @@ function readPalette() {
   const color = (name, fallback) => resolveColor(token(name, fallback), fallback);
   const accent = color('--color-accent', '#6366f1');
   const radius = Number.parseFloat(css.getPropertyValue('--theme-radius')) || 6;
+  const activeBgToken = token('--color-nav-active-bg', '');
+  const activeBorderToken = token('--color-nav-active-border', '');
+  const sidebarGlassToken = token('--color-sidebar-glass', '');
   return {
     text: color('--color-text', '#fafafa'),
     textSecondary: color('--color-text-secondary', '#d1d5db'),
@@ -42,10 +45,12 @@ function readPalette() {
     surfaceHover: color('--color-surface-hover', '#3f3f46'),
     hoverDim: color('--color-hover-dim', 'rgba(255, 255, 255, 0.05)'),
     border: color('--color-border', '#343a40'),
+    activeBg: activeBgToken ? resolveColor(activeBgToken, color('--color-border', '#343a40')) : null,
+    activeBorder: activeBorderToken ? resolveColor(activeBorderToken, 'transparent') : null,
     accent,
     link: color('--color-link', '#818cf8'),
     danger: color('--color-danger', '#ef4444'),
-    sidebar: color('--color-sidebar', '#212529'),
+    sidebar: sidebarGlassToken ? resolveColor(sidebarGlassToken, color('--color-sidebar', '#212529')) : color('--color-sidebar', '#212529'),
     overlay: 'rgba(0, 0, 0, 0.5)',
     focusStyle: { outlineStyle: 'solid', outlineWidth: 2, outlineColor: accent, outlineOffset: 2 },
     radius,
