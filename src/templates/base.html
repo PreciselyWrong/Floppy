@@ -907,6 +907,8 @@
       }
     </script>
     <script src="{% static 'js/mediaStatusDateHandler.js' %}{% get_static_file_mtime 'js/mediaStatusDateHandler.js' %}"></script>
+    {# Parser-blocking like mediaStatusDateHandler.js: it must register alpine:init before the deferred Alpine starts. #}
+    <script src="{% static 'js/detailStatusMenu.js' %}{% get_static_file_mtime 'js/detailStatusMenu.js' %}"></script>
     <script src="{% static 'js/calendar.js' %}{% get_static_file_mtime 'js/calendar.js' %}"></script>
     <script src="{% static 'js/dateTimePicker.js' %}{% get_static_file_mtime 'js/dateTimePicker.js' %}"></script>
     <script src="{% static 'js/sessionHistory.js' %}{% get_static_file_mtime 'js/sessionHistory.js' %}"></script>

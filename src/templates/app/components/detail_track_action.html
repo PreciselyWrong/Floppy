@@ -11,7 +11,7 @@
      @htmx:oob-before-swap="if (trackOpen && $event.detail.fragment.querySelector('[data-polled]')) $event.preventDefault()"
      {% if swap_oob %}hx-swap-oob="outerHTML"{% endif %}
      x-data="{ trackOpen: {% if track_open %}true{% else %}false{% endif %}, trackMenuOpen: false }"
-     class="w-full sm:w-auto sm:shrink-0">
+     class="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
   {% if current_instance and media.media_type == "tv" %}
     {% media_track_actions "tv" current_instance as track %}
   {% endif %}
@@ -72,13 +72,14 @@
     {% include "app/icons/edit.svg" with classes="w-5 h-5 shrink-0" %}
     <span class="font-medium">
       {% if current_instance %}
-        {{ current_instance.status|media_status_readable }}
+        <span data-track-status-label>{{ current_instance.status|media_status_readable }}</span>
       {% else %}
         {% translate "Add to tracker" %}
       {% endif %}
     </span>
   </button>
   {% endif %}
+  {% include "app/components/detail_status_menu.html" %}
 
   <template x-teleport="body">
   <div x-show="trackOpen"

@@ -328,7 +328,12 @@ class TrackSplitTemplateTests(SimpleTestCase):
                         "current_instance": SimpleNamespace(
                             id=7,
                             status=Status.COMPLETED.value,
-                            item=SimpleNamespace(media_type=stored),
+                            item=SimpleNamespace(
+                                media_type=stored,
+                                source="tmdb",
+                                media_id="1",
+                                season_number=None,
+                            ),
                         ),
                     },
                 )

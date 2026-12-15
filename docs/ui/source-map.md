@@ -1668,6 +1668,7 @@ Track dialog layout restore: `TrackForm.jsx`, `TrackFormTabs.jsx`, `SelectField.
 - `frontend/ui/mountStremioConfig.jsx`
 - `frontend/ui/mountTags.jsx`
 - `frontend/ui/mountTrackForm.jsx`
+- `frontend/ui/trackPopupState.web.js`
 - `frontend/ui/people-parity.css`
 - `frontend/ui/serviceWorkerStatus.native.js`
 - `frontend/ui/serviceWorkerStatus.web.js`

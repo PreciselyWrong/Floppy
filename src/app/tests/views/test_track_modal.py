@@ -352,7 +352,7 @@ class TrackModalViewTests(TestCase):
         general_field_names = [
             field.name for field in response.context["general_fields"]
         ]
-        self.assertEqual(general_field_names[:2], ["score", "status"])
+        self.assertEqual(general_field_names[:2], ["status", "score"])
         self.assertEqual(
             [field.name for field in response.context["metadata_fields"]],
             ["image_url"],
@@ -404,7 +404,7 @@ class TrackModalViewTests(TestCase):
         self.assertTrue(model["csrfToken"])
         self.assertEqual(
             [field["name"] for field in model["fields"]][:2],
-            ["score", "status"],
+            ["status", "score"],
         )
         status_field = next(
             field for field in model["fields"] if field["name"] == "status"
@@ -726,7 +726,7 @@ class TrackModalViewTests(TestCase):
         self.assertEqual(response.context["media"], episode)
         self.assertEqual(
             [field.name for field in response.context["general_fields"]],
-            ["score", "status", "start_date", "end_date", "entry_source"],
+            ["status", "score", "start_date", "end_date", "entry_source"],
         )
         self.assertContains(response, 'name="score"', html=False)
         self.assertContains(response, 'value="7.0"', html=False)

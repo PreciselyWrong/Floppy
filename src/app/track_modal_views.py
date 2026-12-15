@@ -351,8 +351,8 @@ def track_modal_field_groups(form, *, hidden_field_names, metadata_field_names=N
     ordered_general_field_names = [
         field_name
         for field_name in (
-            "score",
             "status",
+            "score",
             "progress",
             "reading_time",
             "start_date",
