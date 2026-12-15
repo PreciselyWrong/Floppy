@@ -7,6 +7,7 @@ modals and the rating button are added by later slices.
 """
 
 import re
+from decimal import Decimal
 
 from django.urls import reverse
 from django.utils.translation import gettext as _
@@ -429,6 +430,16 @@ def _corner_chips(ctx, media_type):
         and _safe(item, "provider_metadata_status") == "local_only_missing_season"
     ):
         chips.append({"kind": "local-only", "text": _("Local only")})
+    position = _safe(item, "series_position")
+    if ctx.get("show_series_position") and position is not None:
+        # floatformat("-2") would print 2.5 as "2.50"; a normalized decimal keeps "2.5" and "3".
+        number = format(Decimal(str(position)).normalize(), "f")
+        chips.append({
+            "kind": "series-position",
+            "text": f"#{number}",
+            "title": _("Book %(value_1)s in series") % {"value_1": number},
+            "position": "bottom-left",
+        })
     done = ctx.get("collection_completeness")
     if done and done.get("is_partial"):
         chips.append({

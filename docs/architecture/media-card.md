@@ -138,7 +138,8 @@ untracked items keep the plain read-only rating. The score and save responses se
 
 | Surface | Differs from the default | Why |
 |---|---|---|
-| `library`, `collection`, `related`, `seasons`, `list_recommendations` | Nothing | |
+| `library`, `collection`, `seasons`, `list_recommendations` | Nothing | |
+| `related` | Series-position badge in the bottom-left corner when the book has a position | A detail page's series row numbers each book on its cover |
 | `home` | Next-event chip and subtitle | Upcoming shelves lead with the next release; episode cards supply show and S01E02 identity as their subtitle |
 | `up_next` | Queue chip and always-visible subtitle | Next episode and backlog/countdown must be readable without hover, including on touch screens |
 | `list` | S01E02 subtitle on episodes | A list can hold single episodes |
