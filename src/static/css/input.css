@@ -1304,6 +1304,82 @@ html.light .theme-toggle-icon-moon {
   border-width: 0;
 }
 
+/* Immediate page skeleton during boosted navigation.
+   Uses only theme tokens so solid and translucent/gradient themes stay seamless. */
+main.is-nav-loading > .nav-main-content {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 90ms ease-out;
+}
+
+.nav-skeleton {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.nav-skeleton[hidden] {
+  display: none;
+}
+
+.nav-skeleton-pane {
+  display: none;
+}
+
+.nav-skeleton[data-active-variant="grid"] [data-skeleton-variant="grid"],
+.nav-skeleton[data-active-variant="detail"] [data-skeleton-variant="detail"] {
+  display: block;
+}
+
+@keyframes nav-skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.nav-skeleton-block {
+  border-radius: var(--theme-radius);
+  border: 1px solid var(--color-border);
+  background: linear-gradient(
+    110deg,
+    var(--color-surface) 25%,
+    var(--color-surface-strong) 50%,
+    var(--color-surface) 75%
+  );
+  background-size: 220% 100%;
+  animation: nav-skeleton-shimmer 1.35s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-skeleton-block {
+    animation: none;
+    background: var(--color-surface);
+  }
+}
+
+/* Native-like tap responsiveness on touch devices: remove 300ms double-tap delay
+   and give immediate visual press feedback before the server responds. */
+a[href],
+button,
+.media-card {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .media-card:active {
+    transform: scale(0.975);
+    opacity: 0.9;
+    transition: transform 80ms ease-out, opacity 80ms ease-out;
+  }
+}
+
 .htmx-indicator {
   display: none;
 }

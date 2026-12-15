@@ -50,6 +50,7 @@
 
     <script defer src="{% javascript_catalog_url %}"></script>
     <script defer src="{% static 'js/libraries/htmx-2.0.4.min.js' %}"></script>
+    <script defer src="{% static 'js/nav-prefetch.js' %}{% get_static_file_mtime 'js/nav-prefetch.js' %}"></script>
     <script src="{% static 'js/artwork-loading.js' %}{% get_static_file_mtime 'js/artwork-loading.js' %}"></script>
     <script>
       (function() {
@@ -528,7 +529,44 @@
             </div>
           </div>
           <main class="flex-1 relative bg-[var(--color-page-bg)]">
-            <div class="container mx-auto max-lg:max-w-none pt-6 pb-[max(1.5rem,var(--safe-bottom))] sm:pb-[max(3rem,var(--safe-bottom))] pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:pl-[max(2rem,var(--safe-left))] sm:pr-[max(2rem,var(--safe-right))]">
+            <div id="nav-skeleton"
+                 class="nav-skeleton container mx-auto max-lg:max-w-none pt-6 pb-[max(1.5rem,var(--safe-bottom))] sm:pb-[max(3rem,var(--safe-bottom))] pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:pl-[max(2rem,var(--safe-left))] sm:pr-[max(2rem,var(--safe-right))]"
+                 aria-hidden="true"
+                 hidden>
+              <div data-skeleton-variant="grid" class="nav-skeleton-pane space-y-6">
+                <div class="flex items-center justify-between gap-4">
+                  <div class="nav-skeleton-block h-8 w-44"></div>
+                  <div class="nav-skeleton-block h-9 w-24"></div>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+                  <div class="nav-skeleton-block aspect-[2/3] w-full"></div>
+                  <div class="nav-skeleton-block aspect-[2/3] w-full"></div>
+                  <div class="nav-skeleton-block aspect-[2/3] w-full"></div>
+                  <div class="nav-skeleton-block aspect-[2/3] w-full"></div>
+                  <div class="nav-skeleton-block aspect-[2/3] w-full hidden md:block"></div>
+                  <div class="nav-skeleton-block aspect-[2/3] w-full hidden lg:block"></div>
+                </div>
+              </div>
+              <div data-skeleton-variant="detail" class="nav-skeleton-pane space-y-6">
+                <div class="flex flex-col sm:flex-row gap-6">
+                  <div class="nav-skeleton-block w-40 sm:w-56 aspect-[2/3] shrink-0 mx-auto sm:mx-0"></div>
+                  <div class="flex-1 space-y-3 pt-1">
+                    <div class="nav-skeleton-block h-8 w-3/4"></div>
+                    <div class="nav-skeleton-block h-4 w-1/2"></div>
+                    <div class="flex gap-2 pt-2">
+                      <div class="nav-skeleton-block h-10 w-28"></div>
+                      <div class="nav-skeleton-block h-10 w-28"></div>
+                    </div>
+                    <div class="space-y-2 pt-3">
+                      <div class="nav-skeleton-block h-4 w-full"></div>
+                      <div class="nav-skeleton-block h-4 w-11/12"></div>
+                      <div class="nav-skeleton-block h-4 w-4/5"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="nav-main-content container mx-auto max-lg:max-w-none pt-6 pb-[max(1.5rem,var(--safe-bottom))] sm:pb-[max(3rem,var(--safe-bottom))] pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:pl-[max(2rem,var(--safe-left))] sm:pr-[max(2rem,var(--safe-right))]">
               {% if request.user.is_superuser and RELEASE_TAG %}
                 {% include "users/components/update_banner.html" %}
               {% endif %}
@@ -715,9 +753,9 @@
       if (!window.__floppyNavProgressBound) {
         window.__floppyNavProgressBound = true;
 
-        // Wait this long before the bar appears. A fast page then causes no
-        // flash of movement, which keeps the interface calm.
-        const SHOW_DELAY_MS = 120;
+        // Wait this long before the bar/skeleton appears. A fast or prefetched
+        // page then causes no flash of movement, keeping the interface calm.
+        const SHOW_DELAY_MS = 90;
         // Keep the finished bar on screen long enough to be seen.
         const HIDE_DELAY_MS = 180;
 
@@ -736,17 +774,24 @@
           );
         }
 
-        function show() {
+        function show(path) {
           const element = root();
-          if (!element) return;
-          clearTimeout(hideTimer);
-          element.classList.remove("is-complete");
-          element.classList.add("is-active");
+          if (element) {
+            clearTimeout(hideTimer);
+            element.classList.remove("is-complete");
+            element.classList.add("is-active");
+          }
           const live = status();
           if (live) live.textContent = gettext("Loading page");
+          if (window.__floppyNavPrefetch && window.__floppyNavPrefetch.showSkeleton) {
+            window.__floppyNavPrefetch.showSkeleton(path);
+          }
         }
 
         function hide() {
+          if (window.__floppyNavPrefetch && window.__floppyNavPrefetch.hideSkeleton) {
+            window.__floppyNavPrefetch.hideSkeleton();
+          }
           const element = root();
           if (!element) return;
           element.classList.add("is-complete");
@@ -771,9 +816,10 @@
             }
           }
           activeRequest = evt.detail.xhr;
+          const targetPath = evt.detail.requestConfig && evt.detail.requestConfig.path;
 
           clearTimeout(showTimer);
-          showTimer = setTimeout(show, SHOW_DELAY_MS);
+          showTimer = setTimeout(() => show(targetPath), SHOW_DELAY_MS);
         });
 
         function settle(evt) {
@@ -785,6 +831,9 @@
           }
           activeRequest = null;
           clearTimeout(showTimer);
+          if (window.__floppyNavPrefetch && window.__floppyNavPrefetch.hideSkeleton) {
+            window.__floppyNavPrefetch.hideSkeleton();
+          }
           const element = root();
           if (element && element.classList.contains("is-active")) {
             hide();
