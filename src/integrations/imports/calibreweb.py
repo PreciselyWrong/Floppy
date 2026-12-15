@@ -87,6 +87,14 @@ _suppress_push_var: contextvars.ContextVar[bool] = contextvars.ContextVar(
 )
 
 
+def _series_position_key(value):
+    """Return a comparable series position, or None when it is missing."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def is_push_suppressed() -> bool:
     """Return True while an inbound Calibre-Web sync is writing to Floppy."""
     return _suppress_push_var.get()
@@ -785,17 +793,42 @@ class CalibreWebImporter(ReadingServerImporter):
         if not resolved:
             return None
         source, media_id, metadata = resolved
-        # If the provider resolved a localized/original title that already exists in
-        # the user's library (e.g. English Hardcover vs French CWA edition), reuse it.
-        provider_title = metadata.get("title") or ""
-        provider_authors = self._extract_provider_authors(metadata)
-        if provider_title:
-            already = self._find_existing_library_item(
-                provider_title, provider_authors or authors
-            )
-            if already:
-                return already
         return self._upsert_provider_item(source, str(media_id), title, metadata)
+
+    def _upsert_provider_item(self, source, media_id, fallback_title, metadata):
+        """Reuse a library book the provider identifies before creating a new item.
+
+        Calibre-Web often holds a translated edition while Floppy tracks the
+        original title (Leviathan Wakes vs L'Eveil du Leviathan): the provider's
+        title, or its series and position, finds the book already tracked.
+        """
+        already = self._find_library_item_for_provider(metadata)
+        if already is not None:
+            return already
+        return super()._upsert_provider_item(source, media_id, fallback_title, metadata)
+
+    def _find_library_item_for_provider(self, metadata):
+        """Match provider metadata to a tracked book by title, then by series slot."""
+        provider_authors = self._extract_provider_authors(metadata)
+        provider_title = metadata.get("title") or ""
+        if provider_title:
+            found = self._find_existing_library_item(provider_title, provider_authors)
+            if found is not None:
+                return found
+        series = self._normalize_name(metadata.get("series_name") or "")
+        position = _series_position_key(metadata.get("series_position"))
+        if not series or position is None:
+            return None
+        for item in getattr(self, "_library_items", []):
+            if (
+                self._normalize_name(getattr(item, "series_name", None) or "") == series
+                and _series_position_key(getattr(item, "series_position", None))
+                == position
+                and self._classify_authors(provider_authors, item.authors or [])
+                == "match"
+            ):
+                return item
+        return None
 
     def _provider_edition(self, isbn):
         """Return the Hardcover or Open Library record carrying this exact ISBN."""
@@ -822,12 +855,20 @@ class CalibreWebImporter(ReadingServerImporter):
         return None
 
     def _write_book(self, item, row, *, status_value, prev_status, prev_rating_x2):
-        """Save one book's status and rating; return True/False/None."""
+        """Save one book's status and rating; return True/False/None.
+
+        Calibre-Web only knows read / unread, never when a book was read. A
+        finish date is set only when the sync sees a linked book flip to read;
+        a book seen read on its first sync stays Completed without a date. The
+        newest Book row is the one synced, so earlier rereads keep their dates.
+        """
         existing = app.models.Book.objects.filter(user=self.user, item=item).first()
         completed = status_value == Status.COMPLETED.value
         rating = _parse_rating(row)
         rating_x2 = _parse_rating_x2(row)
-        now = timezone.now()
+        # prev_status is None on a book's first sync: its read flag can be years
+        # old, so it says nothing about today.
+        finished_now = completed and prev_status is not None and prev_status != status_value
 
         if completed:
             progress = (
@@ -840,22 +881,26 @@ class CalibreWebImporter(ReadingServerImporter):
         else:
             progress = existing.progress if existing else 0
 
+        existing_end = existing.end_date if existing else None
         defaults = {
             "progress": progress,
             "status": status_value,
-            "end_date": (
-                (existing.end_date if existing else None) or now
-                if completed
-                else (existing.end_date if existing else None)
-            ),
+            "end_date": existing_end or (timezone.now() if finished_now else None),
         }
         if existing is not None and prev_status == status_value:
             # Remote status didn't change; preserve any local status edit.
             defaults["status"] = existing.status
             defaults["progress"] = existing.progress
             defaults["end_date"] = existing.end_date
+        elif existing is not None and _is_downgrade_to_planning(existing, status_value):
+            # Unread in Calibre-Web says nothing about a book started or
+            # finished in Floppy (a reread, a paper copy): keep the local state.
+            defaults["status"] = existing.status
+            defaults["progress"] = existing.progress
+            defaults["end_date"] = existing.end_date
         else:
-            defaults = keep_held_status(existing, defaults, now)
+            # Calibre-Web gives no activity time, so a held status stays.
+            defaults = keep_held_status(existing, defaults, None)
 
         if rating is not None and (
             existing is None
@@ -873,13 +918,28 @@ class CalibreWebImporter(ReadingServerImporter):
         if import_run_id:
             defaults["import_run_id"] = import_run_id
 
-        app.models.Book.objects.update_or_create(
-            user=self.user,
-            item=item,
-            defaults=defaults,
-            create_defaults={**defaults, "entry_source": ENTRY_SOURCE},
-        )
-        return existing is None
+        if existing is None:
+            app.models.Book.objects.create(
+                user=self.user,
+                item=item,
+                entry_source=ENTRY_SOURCE,
+                **defaults,
+            )
+            return True
+        # Update the newest row only: update_or_create(user, item) fails once a
+        # reread has added a second row for the same book.
+        for field, value in defaults.items():
+            setattr(existing, field, value)
+        existing.save(update_fields=list(defaults))
+        return False
+
+
+def _is_downgrade_to_planning(existing, status_value):
+    """Return True when Calibre-Web's unread would undo local reading."""
+    return status_value == Status.PLANNING.value and existing.status in {
+        Status.IN_PROGRESS.value,
+        Status.COMPLETED.value,
+    }
 
 
 def push_book_to_calibreweb(book_id: int, *, clear_score: bool = False) -> bool:

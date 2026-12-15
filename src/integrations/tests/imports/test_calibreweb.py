@@ -1,11 +1,13 @@
 """Tests for the Calibre-Web / Calibre-Web-Automated bidirectional sync."""
 
+from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 from django_celery_beat.models import PeriodicTask
 
 from app.models import (
@@ -431,6 +433,128 @@ class CalibreWebImporterTests(TestCase):
         self.assertEqual(Book.objects.filter(user=self.user).count(), 1)
         link = CalibreWebBookLink.objects.get(user=self.user, remote_book_id=102)
         self.assertEqual(link.item_id, existing_item.id)
+
+    def _sync(self, rows):
+        with (
+            patch.object(
+                calibreweb.CalibreWebClient,
+                "iter_books",
+                return_value=[(row, len(rows)) for row in rows],
+            ),
+            patch("integrations.tasks.sync_calibreweb_book.delay"),
+        ):
+            return calibreweb.importer(None, self.user, "new")
+
+    def _library_book(self, title, *, status, authors=("James S. A. Corey",), **item_fields):
+        item = Item.objects.create(
+            media_id=f"manual-{title}",
+            source=Sources.MANUAL.value,
+            media_type=MediaTypes.BOOK.value,
+            library_media_type=MediaTypes.BOOK.value,
+            title=title,
+            authors=list(authors),
+            **item_fields,
+        )
+        book = Book.objects.create(user=self.user, item=item, status=status)
+        return item, book
+
+    def test_book_read_on_first_sync_gets_no_invented_finish_date(self):
+        self._sync([_cwa_row(1, title="Pandora's Star", authors="Peter F. Hamilton", read_status=True)])
+
+        book = Book.objects.get(user=self.user)
+        self.assertEqual(book.status, Status.COMPLETED.value)
+        self.assertIsNone(book.end_date)
+
+    def test_linked_book_marked_read_later_gets_finish_date(self):
+        row = _cwa_row(1, title="Dune", read_status=False)
+        self._sync([row])
+
+        self._sync([{**row, "read_status": True}])
+
+        book = Book.objects.get(user=self.user)
+        self.assertEqual(book.status, Status.COMPLETED.value)
+        self.assertIsNotNone(book.end_date)
+
+    def test_unread_in_calibreweb_keeps_local_in_progress_book(self):
+        item, book = self._library_book("Apex", status=Status.IN_PROGRESS.value, authors=("Ramez Naam",))
+        book.progress = 150
+        book.save()
+
+        self._sync([_cwa_row(5, title="Apex", authors="Ramez Naam", read_status=False)])
+
+        book.refresh_from_db()
+        self.assertEqual(book.status, Status.IN_PROGRESS.value)
+        self.assertEqual(book.progress, 150)
+        self.assertEqual(CalibreWebBookLink.objects.get(user=self.user).item_id, item.id)
+
+    def test_sync_updates_newest_read_and_keeps_earlier_reread(self):
+        item, first_read = self._library_book("Dune", status=Status.COMPLETED.value, authors=("Frank Herbert",))
+        first_read.end_date = timezone.now() - timedelta(days=400)
+        first_read.save()
+        reread = Book.objects.create(user=self.user, item=item, status=Status.IN_PROGRESS.value)
+
+        self._sync([_cwa_row(1, title="Dune", read_status=False, ratings="8")])
+
+        first_read.refresh_from_db()
+        reread.refresh_from_db()
+        self.assertEqual(Book.objects.filter(user=self.user).count(), 2)
+        self.assertEqual(reread.status, Status.IN_PROGRESS.value)
+        self.assertEqual(reread.score, Decimal("8.0"))
+        self.assertEqual(first_read.status, Status.COMPLETED.value)
+        self.assertIsNone(first_read.score)
+
+    def test_translated_edition_reuses_book_tracked_under_provider_title(self):
+        item, _ = self._library_book("Leviathan Wakes", status=Status.COMPLETED.value)
+        importer = calibreweb.CalibreWebImporter(self.user)
+        importer.enable_provider_enrichment = True
+        row = _cwa_row(3, title="L'Éveil du Léviathan", authors="James S. A. Corey", read_status=True)
+        metadata = {"title": "Leviathan Wakes", "details": {"author": ["James S. A. Corey"]}}
+
+        with (
+            patch.object(importer.client, "iter_books", return_value=[(row, 1)]),
+            patch.object(
+                importer,
+                "_resolve_provider_item",
+                return_value=(Sources.HARDCOVER.value, "hc-1", metadata),
+            ),
+            patch("integrations.tasks.sync_calibreweb_book.delay"),
+        ):
+            importer.import_data()
+
+        self.assertEqual(Book.objects.filter(user=self.user).count(), 1)
+        self.assertEqual(CalibreWebBookLink.objects.get(user=self.user).item_id, item.id)
+        self.assertFalse(Item.objects.filter(media_id="hc-1").exists())
+
+    def test_translated_edition_reuses_book_by_series_position(self):
+        item, _ = self._library_book(
+            "The Expanse t2",
+            status=Status.COMPLETED.value,
+            series_name="The Expanse",
+            series_position=2,
+        )
+        importer = calibreweb.CalibreWebImporter(self.user)
+        importer.enable_provider_enrichment = True
+        row = _cwa_row(4, title="La Guerre de Caliban", authors="James S. A. Corey", read_status=True)
+        metadata = {
+            "title": "Caliban's War",
+            "series_name": "The Expanse",
+            "series_position": 2,
+            "details": {"author": ["James S. A. Corey"]},
+        }
+
+        with (
+            patch.object(importer.client, "iter_books", return_value=[(row, 1)]),
+            patch.object(
+                importer,
+                "_resolve_provider_item",
+                return_value=(Sources.HARDCOVER.value, "hc-2", metadata),
+            ),
+            patch("integrations.tasks.sync_calibreweb_book.delay"),
+        ):
+            importer.import_data()
+
+        self.assertEqual(Book.objects.filter(user=self.user).count(), 1)
+        self.assertEqual(CalibreWebBookLink.objects.get(user=self.user).item_id, item.id)
 
     def test_sync_to_calibreweb_disabled_does_not_enqueue_push(self):
         self.account.sync_to_calibreweb = False
