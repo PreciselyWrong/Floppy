@@ -32,7 +32,13 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 import app
-from app.models import CollectionEntry, MediaTypes, Sources, Status
+from app.models import (
+    CollectionEntry,
+    MediaTypes,
+    MetadataProviderPreference,
+    Sources,
+    Status,
+)
 from app.providers import services
 from app.services.synced_status import keep_held_status
 from integrations import connection_health, import_progress
@@ -684,6 +690,9 @@ class CalibreWebImporter(ReadingServerImporter):
                 state = _encode_remote_state(status_value, rating_x2, progress_percent)
                 link = links.get(key)
                 if link and link.remote_state == state:
+                    # Unchanged rows skip the write path, so apply the synopsis here
+                    # too: a re-sync must repair books imported before this rule.
+                    self._apply_cwa_synopsis(link.item, row)
                     counts["skipped"] += 1
                     continue
                 self._import_book(
@@ -747,6 +756,7 @@ class CalibreWebImporter(ReadingServerImporter):
                 progress_percent=progress_percent,
                 kobo_read_at=kobo_read_at,
             )
+            self._apply_cwa_synopsis(item, row)
             CollectionEntry.objects.get_or_create(user=self.user, item=item)
             written.append(item)
             return result
@@ -1008,6 +1018,33 @@ class CalibreWebImporter(ReadingServerImporter):
             except services.ProviderAPIError as error:
                 logger.debug("Calibre-Web ISBN lookup failed: %s", error)
         return None
+
+    def _apply_cwa_synopsis(self, item, row):
+        """Show CWA's French description on a provider-matched item via a manual preference.
+
+        The provider keeps title, cover, genres and series. A preference chosen by the
+        user for another provider always wins, and a manual synopsis already set is kept.
+        """
+        synopsis = _strip_html(row.get("comments") or "")
+        if not synopsis or item.source == Sources.MANUAL.value:
+            return
+        preference = MetadataProviderPreference.objects.filter(
+            user=self.user, item=item
+        ).first()
+        if preference is not None and preference.provider != Sources.MANUAL.value:
+            return
+        manual_metadata = dict(item.manual_metadata or {})
+        if preference is not None and manual_metadata.get("synopsis"):
+            return
+        if preference is None:
+            retry_on_lock(
+                lambda: MetadataProviderPreference.objects.create(
+                    user=self.user, item=item, provider=Sources.MANUAL.value
+                )
+            )
+        manual_metadata["synopsis"] = synopsis
+        item.manual_metadata = manual_metadata
+        retry_on_lock(lambda: item.save(update_fields=["manual_metadata"]))
 
     def _write_book(
         self,
