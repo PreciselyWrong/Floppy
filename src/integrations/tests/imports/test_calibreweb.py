@@ -8,17 +8,21 @@ from django.test import TestCase
 from django.urls import reverse
 from django_celery_beat.models import PeriodicTask
 
+from app.custom_metadata import build_custom_overlay_metadata
 from app.models import (
     Book,
     CollectionEntry,
     Item,
     MediaTypes,
+    MetadataProviderPreference,
     Sources,
     Status,
 )
 from integrations.imports import calibreweb, helpers
 from integrations.imports.helpers import ConnectionAuthError
 from integrations.models import CalibreWebAccount, CalibreWebBookLink
+
+FRENCH_SYNOPSIS = "Un roman de science-fiction."
 
 
 def _cwa_row(
@@ -294,6 +298,103 @@ class CalibreWebImporterTests(TestCase):
         self.assertEqual(counts["created"], 1)
         item = Item.objects.get(source=Sources.HARDCOVER.value, media_id="hc-42")
         self.assertEqual(item.title, "Dune")
+
+    def _sync_hardcover_dune(self, row):
+        importer = calibreweb.CalibreWebImporter(self.user)
+        importer.enable_provider_enrichment = True
+        metadata = {
+            "media_id": "hc-42",
+            "title": "Dune",
+            "image": "https://img.example/dune.jpg",
+            "details": {"isbn": ["9780441172719"], "author": ["Frank Herbert"]},
+        }
+        with (
+            patch.object(importer.client, "iter_books", return_value=[(row, 1)]),
+            patch.object(
+                importer,
+                "_provider_edition",
+                return_value=(Sources.HARDCOVER.value, "hc-42", metadata),
+            ),
+        ):
+            return importer.import_data()
+
+    def _dune_row(self, comments):
+        return _cwa_row(
+            10,
+            title="Dune",
+            authors="Frank Herbert",
+            identifiers="isbn:9780441172719",
+            comments=comments,
+            read_status=True,
+            ratings="10",
+        )
+
+    def test_cwa_french_description_becomes_manual_synopsis(self):
+        self._sync_hardcover_dune(self._dune_row(f"<p>{FRENCH_SYNOPSIS}</p>"))
+
+        item = Item.objects.get(source=Sources.HARDCOVER.value, media_id="hc-42")
+        preference = MetadataProviderPreference.objects.get(user=self.user, item=item)
+        self.assertEqual(preference.provider, Sources.MANUAL.value)
+        self.assertEqual(item.manual_metadata["synopsis"], FRENCH_SYNOPSIS)
+
+        overlay = build_custom_overlay_metadata(
+            {"synopsis": "English", "title": "Provider title"}, item
+        )
+        self.assertEqual(overlay["synopsis"], FRENCH_SYNOPSIS)
+        self.assertEqual(overlay["title"], "Dune")
+
+    def test_existing_non_manual_preference_is_left_untouched(self):
+        self._sync_hardcover_dune(self._dune_row(""))
+        item = Item.objects.get(source=Sources.HARDCOVER.value, media_id="hc-42")
+        MetadataProviderPreference.objects.create(
+            user=self.user, item=item, provider=Sources.HARDCOVER.value
+        )
+
+        self._sync_hardcover_dune(self._dune_row(f"<p>{FRENCH_SYNOPSIS}</p>"))
+
+        preference = MetadataProviderPreference.objects.get(user=self.user, item=item)
+        self.assertEqual(preference.provider, Sources.HARDCOVER.value)
+        item.refresh_from_db()
+        self.assertNotIn("synopsis", item.manual_metadata)
+
+    def test_existing_manual_preference_fills_only_an_empty_synopsis(self):
+        self._sync_hardcover_dune(self._dune_row(""))
+        item = Item.objects.get(source=Sources.HARDCOVER.value, media_id="hc-42")
+        MetadataProviderPreference.objects.create(
+            user=self.user, item=item, provider=Sources.MANUAL.value
+        )
+
+        self._sync_hardcover_dune(self._dune_row(f"<p>{FRENCH_SYNOPSIS}</p>"))
+
+        item.refresh_from_db()
+        self.assertEqual(item.manual_metadata["synopsis"], FRENCH_SYNOPSIS)
+
+        self._sync_hardcover_dune(self._dune_row("<p>Autre texte.</p>"))
+
+        item.refresh_from_db()
+        self.assertEqual(item.manual_metadata["synopsis"], FRENCH_SYNOPSIS)
+
+    def test_empty_cwa_description_creates_no_preference(self):
+        self._sync_hardcover_dune(self._dune_row(""))
+
+        item = Item.objects.get(source=Sources.HARDCOVER.value, media_id="hc-42")
+        self.assertFalse(MetadataProviderPreference.objects.filter(item=item).exists())
+        self.assertEqual(item.manual_metadata, {})
+
+    def test_resync_of_already_linked_book_applies_the_synopsis_fix(self):
+        self._sync_hardcover_dune(self._dune_row(""))
+        item = Item.objects.get(source=Sources.HARDCOVER.value, media_id="hc-42")
+        self.assertFalse(MetadataProviderPreference.objects.filter(item=item).exists())
+
+        counts, _ = self._sync_hardcover_dune(
+            self._dune_row(f"<p>{FRENCH_SYNOPSIS}</p>")
+        )
+
+        self.assertEqual(counts["skipped"], 1)
+        preference = MetadataProviderPreference.objects.get(user=self.user, item=item)
+        self.assertEqual(preference.provider, Sources.MANUAL.value)
+        item.refresh_from_db()
+        self.assertEqual(item.manual_metadata["synopsis"], FRENCH_SYNOPSIS)
 
     def test_saving_linked_book_enqueues_and_pushes_status_and_rating_without_rounding_loop(self):
         row = _cwa_row(7, title="Hyperion", read_status=False, ratings="")
