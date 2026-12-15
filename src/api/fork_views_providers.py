@@ -936,7 +936,7 @@ def _reference_row(reference):
         "media_type": reference.media_type,
         "status": reference.review_status,
         "identity": reference.external_identity,
-        "title": (reference.metadata or {}).get("title") or reference.external_identity,
+        "title": reference.display_label,
         "review_status_label": reference.get_review_status_display(),
         "matched": _item_row(reference.matched_item),
         "corrected": _item_row(reference.corrected_item),

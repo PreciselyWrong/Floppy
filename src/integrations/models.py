@@ -2790,6 +2790,13 @@ class ExternalReference(models.Model):
         """Return a safe readable identity."""
         return f"ExternalReference({self.integration}:{self.external_identity})"
 
+    @property
+    def display_label(self):
+        """Return a readable title with series/episode/year context when known."""
+        from integrations.external_references import reference_display_label
+
+        return reference_display_label(self)
+
 
 class UnresolvedExternalReference(models.Model):
     """An external id that could not be resolved, deduplicated by occurrence.

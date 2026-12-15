@@ -1355,8 +1355,20 @@ class PlexWebhookProcessor(BaseWebhookProcessor):
         if media_type == MediaTypes.TV.value and metadata.get("type") == "episode":
             episode_identity = external_references.plex_identity(metadata)
             show_identity = external_references.plex_identity(metadata, show=True)
-            if episode_identity:
-                identities.append((episode_identity, MediaTypes.EPISODE.value, matched_item))
+            episode_metadata = external_references.plex_reference_metadata(
+                metadata,
+                show=False,
+            )
+            show_metadata = external_references.plex_reference_metadata(
+                metadata,
+                show=True,
+            )
+            if episode_identity and not (
+                needs_review and matched_item is None and show_identity
+            ):
+                identities.append(
+                    (episode_identity, MediaTypes.EPISODE.value, matched_item, episode_metadata),
+                )
             if show_identity:
                 show_item = matched_item
                 if matched_item is not None:
@@ -1365,15 +1377,28 @@ class PlexWebhookProcessor(BaseWebhookProcessor):
                         source=Sources.TMDB.value,
                         media_type=MediaTypes.TV.value,
                     ).first()
-                identities.append((show_identity, MediaTypes.TV.value, show_item))
+                identities.append(
+                    (show_identity, MediaTypes.TV.value, show_item, show_metadata),
+                )
         elif media_type in (MediaTypes.MOVIE.value, MediaTypes.TV.value):
+            is_show = media_type == MediaTypes.TV.value
             identity = external_references.plex_identity(
                 metadata,
-                show=media_type == MediaTypes.TV.value,
+                show=is_show,
             )
             if identity:
-                identities.append((identity, media_type, matched_item))
-        for (namespace, identity), identity_type, item in identities:
+                identities.append(
+                    (
+                        identity,
+                        media_type,
+                        matched_item,
+                        external_references.plex_reference_metadata(
+                            metadata,
+                            show=is_show,
+                        ),
+                    ),
+                )
+        for (namespace, identity), identity_type, item, ref_metadata in identities:
             external_references.save_observation(
                 user,
                 "plex",
@@ -1382,7 +1407,7 @@ class PlexWebhookProcessor(BaseWebhookProcessor):
                 identity,
                 identity_type,
                 matched_item=item,
-                metadata=metadata,
+                metadata=ref_metadata,
                 needs_review=needs_review,
             )
 

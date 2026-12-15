@@ -41,6 +41,11 @@ urlpatterns = [
         name="match_fix",
     ),
     path(
+        "matches/reference/<int:reference_id>/",
+        views.match_reference_fix,
+        name="match_reference_fix",
+    ),
+    path(
         "matches/<int:reference_id>/<str:status>/",
         views.match_reference_status,
         name="match_reference_status",

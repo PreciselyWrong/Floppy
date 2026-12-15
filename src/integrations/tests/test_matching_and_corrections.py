@@ -907,3 +907,198 @@ class SuggestMappingTests(TestCase):
                 "1:3": ("1:3", "suggested"),
             },
         )
+
+
+class UnmatchedReferenceReviewTests(TestCase):
+    """Unmatched Plex references display show context, avoid duplicates, and can be matched."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="unmatched-review-user",
+            password="password",
+        )
+        self.other_user = get_user_model().objects.create_user(
+            username="unmatched-review-other",
+            password="password",
+        )
+        self.client.force_login(self.user)
+
+    def test_plex_reference_metadata_maps_episode_and_show_fields(self):
+        from integrations.external_references import plex_reference_metadata
+
+        raw = {
+            "type": "episode",
+            "title": "Épisode 1",
+            "grandparentTitle": "Severance",
+            "parentIndex": 1,
+            "index": 1,
+            "year": 2022,
+            "ratingKey": "101",
+            "grandparentRatingKey": "50",
+            "guid": "plex://episode/abc",
+            "grandparentGuid": "plex://show/xyz",
+            "secret_token": "never-store",
+        }
+        show_meta = plex_reference_metadata(raw, show=True)
+        self.assertEqual(show_meta["title"], "Severance")
+        self.assertEqual(show_meta["series_title"], "Severance")
+        self.assertEqual(show_meta["season_number"], 1)
+        self.assertEqual(show_meta["episode_number"], 1)
+        self.assertEqual(show_meta["year"], 2022)
+        self.assertEqual(show_meta["rating_key"], "50")
+        self.assertEqual(show_meta["guid"], "plex://show/xyz")
+        self.assertNotIn("secret_token", show_meta)
+
+        episode_meta = plex_reference_metadata(raw, show=False)
+        self.assertEqual(episode_meta["title"], "Épisode 1")
+        self.assertEqual(episode_meta["series_title"], "Severance")
+        self.assertEqual(episode_meta["season_number"], 1)
+        self.assertEqual(episode_meta["episode_number"], 1)
+        self.assertEqual(episode_meta["rating_key"], "101")
+        self.assertEqual(episode_meta["guid"], "plex://episode/abc")
+
+    def test_reference_display_label_shows_series_and_episode_context(self):
+        episode_ref = ExternalReference.objects.create(
+            user=self.user,
+            integration="plex",
+            external_namespace="plex_rating_key",
+            external_identity="101",
+            media_type=MediaTypes.EPISODE.value,
+            metadata={
+                "series_title": "Severance",
+                "season_number": 1,
+                "episode_number": 2,
+                "title": "Half Loop",
+            },
+        )
+        self.assertEqual(episode_ref.display_label, "Severance · S01E02 · Half Loop")
+
+        show_ref = ExternalReference.objects.create(
+            user=self.user,
+            integration="plex",
+            external_namespace="plex_rating_key",
+            external_identity="50",
+            media_type=MediaTypes.TV.value,
+            metadata={"title": "Severance", "year": 2022},
+        )
+        self.assertEqual(show_ref.display_label, "Severance (2022)")
+
+        empty_ref = ExternalReference.objects.create(
+            user=self.user,
+            integration="plex",
+            external_namespace="plex_rating_key",
+            external_identity="999",
+            media_type=MediaTypes.MOVIE.value,
+            metadata={},
+        )
+        self.assertEqual(empty_ref.display_label, "999")
+
+    def test_unmatched_plex_episode_webhook_queues_single_show_review_with_show_title(self):
+        from integrations.webhooks.plex import PlexWebhookProcessor
+
+        payload = {
+            "event": "media.scrobble",
+            "Server": {"uuid": "srv-1"},
+            "Account": {"id": 42},
+            "Metadata": {
+                "type": "episode",
+                "title": "Épisode 1",
+                "grandparentTitle": "Severance",
+                "parentIndex": 1,
+                "index": 1,
+                "year": 2022,
+                "ratingKey": "101",
+                "grandparentRatingKey": "50",
+            },
+        }
+        processor = PlexWebhookProcessor()
+        processor._remember_plex_reference(
+            payload,
+            self.user,
+            matched_item=None,
+            needs_review=True,
+        )
+
+        refs = list(ExternalReference.objects.filter(user=self.user))
+        self.assertEqual(len(refs), 1)
+        self.assertEqual(refs[0].media_type, MediaTypes.TV.value)
+        self.assertEqual(refs[0].external_identity, "50")
+        self.assertEqual(refs[0].display_label, "Severance (2022)")
+
+    @patch(
+        "integrations.views.services.search",
+        return_value={"results": [{"media_id": "95396", "title": "Severance", "year": 2022}]},
+    )
+    def test_unmatched_reference_can_be_matched_from_activity_page(self, _mock_search):
+        from integrations.external_references import reference_target
+
+        ref = ExternalReference.objects.create(
+            user=self.user,
+            integration="plex",
+            source_account="srv-1::42",
+            external_namespace="plex_rating_key",
+            external_identity="50",
+            media_type=MediaTypes.TV.value,
+            review_status=ExternalReferenceReviewStatus.NEEDS_REVIEW.value,
+            metadata={"title": "Severance", "series_title": "Severance", "year": 2022},
+        )
+        fix_url = reverse("match_reference_fix", args=[ref.pk])
+
+        activity_response = self.client.get(reverse("provider_activity"))
+        self.assertEqual(activity_response.status_code, 200)
+        self.assertContains(activity_response, "Severance (2022)")
+        self.assertContains(activity_response, fix_url)
+
+        get_response = self.client.get(fix_url)
+        self.assertEqual(get_response.status_code, 200)
+        self.assertContains(get_response, 'value="Severance"')
+
+        with patch("app.models.Item.fetch_releases"):
+            post_response = self.client.post(
+                f"{fix_url}?q=Severance",
+                {"destination_media_id": "95396"},
+            )
+        self.assertEqual(post_response.status_code, 302)
+        ref.refresh_from_db()
+        self.assertEqual(ref.review_status, ExternalReferenceReviewStatus.CORRECTED.value)
+        self.assertIsNotNone(ref.corrected_item)
+        self.assertEqual(ref.corrected_item.media_id, "95396")
+        self.assertEqual(reference_target(ref), ref.corrected_item)
+
+        # Saved reference without matched_item links Edit to match_reference_fix
+        saved_page = self.client.get(reverse("provider_activity"))
+        self.assertContains(saved_page, fix_url)
+
+        # Other user cannot access or modify this reference
+        self.client.force_login(self.other_user)
+        self.assertEqual(self.client.get(fix_url).status_code, 404)
+
+    @patch(
+        "integrations.views.services.search",
+        return_value={"results": [{"media_id": "95396", "title": "Severance", "year": 2022}]},
+    )
+    def test_legacy_unmatched_episode_reference_can_be_matched_to_tv_show(self, _mock_search):
+        from integrations.external_references import reference_target
+
+        ref = ExternalReference.objects.create(
+            user=self.user,
+            integration="plex",
+            source_account="srv-1::42",
+            external_namespace="plex_rating_key",
+            external_identity="101",
+            media_type=MediaTypes.EPISODE.value,
+            review_status=ExternalReferenceReviewStatus.NEEDS_REVIEW.value,
+            metadata={"title": "Épisode 1"},
+        )
+        fix_url = reverse("match_reference_fix", args=[ref.pk])
+
+        with patch("app.models.Item.fetch_releases"):
+            post_response = self.client.post(
+                f"{fix_url}?q=Severance",
+                {"destination_media_id": "95396"},
+            )
+        self.assertEqual(post_response.status_code, 302)
+        ref.refresh_from_db()
+        self.assertEqual(ref.review_status, ExternalReferenceReviewStatus.CORRECTED.value)
+        self.assertEqual(ref.corrected_item.media_type, MediaTypes.TV.value)
+        self.assertEqual(reference_target(ref), ref.corrected_item)
