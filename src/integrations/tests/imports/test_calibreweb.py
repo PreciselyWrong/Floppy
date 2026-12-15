@@ -155,6 +155,42 @@ class CalibreWebClientTests(TestCase):
         self.assertEqual(payloads[0], {"pk": [42], "value": "4.5", "multi": "False"})
         self.assertEqual(payloads[1], {"pk": [42], "value": "", "multi": "False"})
 
+    def test_login_follows_302_redirect_as_get_not_post(self):
+        """POST /login returning 302 Location: / must follow with GET /, not POST / (405)."""
+        seen = []
+
+        def fake_request(method, url, **kwargs):
+            seen.append((method.upper(), url, kwargs.get("data")))
+            if method.upper() == "GET" and url.endswith("/login"):
+                resp = _response(text='<input name="csrf_token" value="t1">', url=url)
+                resp.headers = {}
+                return resp
+            if method.upper() == "POST" and url.endswith("/login"):
+                resp = _response(status_code=302, text="", url=url)
+                resp.headers = {"Location": "/"}
+                return resp
+            if method.upper() == "POST" and url.endswith("/"):
+                resp = _response(status_code=405, text="Method Not Allowed", url=url)
+                resp.headers = {}
+                return resp
+            if method.upper() == "GET" and url.endswith("/"):
+                resp = _response(status_code=200, text="<html>Home</html>", url=url)
+                resp.headers = {}
+                return resp
+            raise AssertionError(f"Unexpected call: {method} {url}")
+
+        client = calibreweb.CalibreWebClient("https://cwa.local", "alice", "secret")
+        with (
+            patch.object(calibreweb, "validate_self_hosted_url"),
+            patch.object(client.session, "request", side_effect=fake_request),
+            patch.object(client.session, "get", side_effect=lambda u, **kw: fake_request("GET", u, **kw)),
+            patch.object(client.session, "post", side_effect=lambda u, **kw: fake_request("POST", u, **kw)),
+        ):
+            client.login()
+
+        self.assertEqual([m for m, _, _ in seen], ["GET", "POST", "GET"])
+        self.assertIsNone(seen[2][2])
+
 
 class CalibreWebImporterTests(TestCase):
     """Cover CWA -> Floppy import and Floppy -> CWA bidirectional push."""

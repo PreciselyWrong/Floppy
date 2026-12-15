@@ -46,7 +46,16 @@ from integrations.imports.reading_server import (
 )
 from integrations.imports.storygraph import BookResolver
 from integrations.models import CalibreWebAccount, CalibreWebBookLink
-from integrations.safe_fetch import SelfHostedUrlError, send_to_self_hosted
+from integrations.safe_fetch import (
+    MAX_REDIRECTS,
+    REASON_CROSS_HOST_REDIRECT,
+    REASON_TOO_MANY_REDIRECTS,
+    SELF_HOSTED_POST_TO_GET,
+    SELF_HOSTED_REDIRECT_STATUSES,
+    SELF_HOSTED_SEE_OTHER,
+    SelfHostedUrlError,
+    validate_self_hosted_url,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -102,14 +111,56 @@ def _extract_csrf_token(html: str) -> str:
 
 
 def _send_session_request(method: str, url: str, *, session=None, **kwargs):
-    """Send an HTTP request through the self-hosted URL guard using ``session``."""
-    sender = getattr(session, method) if session is not None else getattr(requests, method)
-    return send_to_self_hosted(
-        sender,
-        url,
-        timeout=kwargs.pop("timeout", SELF_HOSTED_SYNC_TIMEOUT),
-        **kwargs,
-    )
+    """Send an HTTP request through the self-hosted URL guard using ``session``.
+
+    Follows same-host redirects manually and converts POST to GET on 301/302/303
+    so Flask/Calibre-Web login redirects (POST /login -> 302 /) do not fail with 405.
+    """
+    current_method = method.upper()
+    current_url = url
+    request_kwargs = dict(kwargs)
+    request_kwargs["timeout"] = request_kwargs.pop("timeout", SELF_HOSTED_SYNC_TIMEOUT)
+    request_kwargs["allow_redirects"] = False
+    requester = session.request if session is not None else requests.request
+
+    for _hop in range(MAX_REDIRECTS + 1):
+        validate_self_hosted_url(current_url)
+        response = requester(current_method, current_url, **request_kwargs)
+        if response.status_code not in SELF_HOSTED_REDIRECT_STATUSES:
+            return response
+
+        location = response.headers.get("Location")
+        if not location:
+            return response
+        target = requests.compat.urljoin(current_url, location)
+        current_parts = urlsplit(current_url)
+        target_parts = urlsplit(target)
+        if target_parts.hostname != current_parts.hostname or (
+            current_parts.scheme.lower() == "https"
+            and target_parts.scheme.lower() != "https"
+        ):
+            response.close()
+            msg = (
+                "The server redirected to a different host or an insecure connection. "
+                "Enter the address it redirects to instead."
+            )
+            raise SelfHostedUrlError(REASON_CROSS_HOST_REDIRECT, msg)
+        response.close()
+
+        if (
+            response.status_code == SELF_HOSTED_SEE_OTHER and current_method != "HEAD"
+        ) or (
+            response.status_code in SELF_HOSTED_POST_TO_GET
+            and current_method == "POST"
+        ):
+            current_method = "GET"
+            for key in ("data", "json", "files"):
+                request_kwargs.pop(key, None)
+        request_kwargs.pop("params", None)
+        current_url = target
+
+    msg = "The server redirected too many times."
+    raise SelfHostedUrlError(REASON_TOO_MANY_REDIRECTS, msg)
 
 
 def _quantize_rating_x2(score) -> int | None:
