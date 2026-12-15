@@ -168,6 +168,8 @@ html[data-safari-rail] .detail-mobile-hero__backdrop {
   --header-safe-top: var(--safe-top);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
+  /* Phone tab bar height in base.html, which main and floating controls clear. */
+  --mobile-nav-height: 3.5rem;
   --color-surface: #2a2f35;
   --color-surface-strong: #39404b;
   --color-surface-hover: #454d5a;
@@ -206,6 +208,13 @@ html[data-safari-rail] .detail-mobile-hero__backdrop {
   --motion-distance: 2px;
   --motion-ease: cubic-bezier(0.2, 0, 0, 1);
   color-scheme: dark;
+}
+
+/* Floating actions sit above the phone tab bar; wider screens keep their own offset. */
+@media (max-width: 1023.98px) {
+  :root {
+    --floating-action-bottom: calc(var(--mobile-nav-height) + var(--safe-bottom) + 1rem);
+  }
 }
 
 @media (prefers-color-scheme: light) {

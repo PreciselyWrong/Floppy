@@ -35,13 +35,37 @@ class ShellTopbarTest(TestCase):
         html = response.content.decode()
         props = self.props(html)
         self.assertEqual(props["variant"], "app")
-        self.assertTrue(props["showMenu"])
         self.assertTrue(props["showSearch"])
         self.assertTrue(props["themeToggle"])
-        self.assertIn("menu", props["labels"])
         self.assertIn("data-global-search-root", html)
-        self.assertIn('aria-label="Toggle navigation menu"', html)
         self.assertIn("floppy:mobile-menu", html)
+        self.assertNotIn("showMenu", props)
+
+    def bottom_nav(self, html):
+        """Return the anchors and the menu button of the mobile bottom bar."""
+        match = re.search(r"<nav data-mobile-bottom-nav\b.*?</nav>", html, re.DOTALL)
+        self.assertIsNotNone(match)
+        return match.group(0)
+
+    def test_mobile_bottom_nav_marks_the_current_destination(self):
+        """The bottom bar links the primary tabs and marks only the current one."""
+        html = self.client.get(reverse("lists")).content.decode()
+        nav = self.bottom_nav(html)
+        current = re.findall(r'<a\b[^>]*aria-current="page"[^>]*>', nav)
+        self.assertEqual(len(current), 1)
+        self.assertIn(f'href="{reverse("lists")}"', current[0])
+        self.assertIn(f'href="{reverse("home")}"', nav)
+        self.assertIn(f'href="{reverse("search")}"', nav)
+        self.assertIn(f'href="{reverse("history")}"', nav)
+        self.assertIn('aria-expanded="false"', nav)
+
+    def test_public_shell_has_no_bottom_nav(self):
+        """Signed-out pages keep their own header and no signed-in tabs."""
+        html = render_to_string(
+            "base_public.html",
+            {"REGISTRATION": True, "user": AnonymousUser()},
+        )
+        self.assertNotIn("data-mobile-bottom-nav", html)
 
     def test_public_shell_props_and_sign_in(self):
         """The public header keeps the registration-gated sign-in destination."""
@@ -51,7 +75,7 @@ class ShellTopbarTest(TestCase):
         )
         props = self.props(html)
         self.assertEqual(props["variant"], "public")
-        self.assertFalse(props["showMenu"])
+        self.assertNotIn("showMenu", props)
         self.assertEqual(props["signIn"]["href"], reverse("account_login"))
         self.assertIn("Sign In", html)
 

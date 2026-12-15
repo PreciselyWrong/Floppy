@@ -370,6 +370,62 @@
             </div>
             </div>
           </aside>
+
+          {# Phone tabs: the main destinations, with Menu opening the drawer. Hidden from lg up, where the sidebar stays in place. #}
+          {% url 'home' as home_url %}
+          {% url 'search' as search_url %}
+          {% url 'lists' as lists_url %}
+          {% url 'history' as history_url %}
+          <nav data-mobile-bottom-nav
+               aria-label="{% translate 'Navigation' %}"
+               hx-boost="true"
+               class="lg:hidden fixed inset-x-0 bottom-0 z-40 bg-[var(--color-sidebar)] shadow-[inset_0_1px_0_var(--color-border)] pl-[var(--safe-left)] pr-[var(--safe-right)] pb-[var(--safe-bottom)]">
+            <ul class="grid grid-cols-5 h-[var(--mobile-nav-height)]">
+              <li class="flex min-w-0">
+                <a href="{{ home_url }}"
+                   {% if request.path == home_url %}aria-current="page"{% endif %}
+                   class="flex w-full flex-col items-center justify-center gap-0.5 text-[11px] leading-none text-[var(--color-text-muted)] transition-colors duration-200 hover:text-[var(--color-text)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--color-accent) aria-[current=page]:text-(--color-accent) aria-expanded:text-(--color-accent)">
+                  {% include "app/icons/house.svg" with classes="w-6 h-6" %}
+                  <span>{% translate "Home" %}</span>
+                </a>
+              </li>
+              <li class="flex min-w-0">
+                <a href="{{ search_url }}"
+                   {% if request.path == search_url %}aria-current="page"{% endif %}
+                   class="flex w-full flex-col items-center justify-center gap-0.5 text-[11px] leading-none text-[var(--color-text-muted)] transition-colors duration-200 hover:text-[var(--color-text)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--color-accent) aria-[current=page]:text-(--color-accent) aria-expanded:text-(--color-accent)">
+                  {% include "app/icons/magnifying-glass.svg" with classes="w-6 h-6" %}
+                  <span>{% translate "Search" %}</span>
+                </a>
+              </li>
+              <li class="flex min-w-0">
+                <a href="{{ lists_url }}"
+                   {% if request.path == lists_url %}aria-current="page"{% endif %}
+                   class="flex w-full flex-col items-center justify-center gap-0.5 text-[11px] leading-none text-[var(--color-text-muted)] transition-colors duration-200 hover:text-[var(--color-text)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--color-accent) aria-[current=page]:text-(--color-accent) aria-expanded:text-(--color-accent)">
+                  {% include "app/icons/folder-plus.svg" with classes="w-6 h-6" %}
+                  <span>{% translate "Lists" %}</span>
+                </a>
+              </li>
+              <li class="flex min-w-0">
+                <a href="{{ history_url }}"
+                   {% if request.path == history_url %}aria-current="page"{% endif %}
+                   class="flex w-full flex-col items-center justify-center gap-0.5 text-[11px] leading-none text-[var(--color-text-muted)] transition-colors duration-200 hover:text-[var(--color-text)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--color-accent) aria-[current=page]:text-(--color-accent) aria-expanded:text-(--color-accent)">
+                  {% include "app/icons/history.svg" with classes="w-6 h-6" %}
+                  <span>{% translate "History" %}</span>
+                </a>
+              </li>
+              <li class="flex min-w-0">
+                <button type="button"
+                        aria-controls="sidebar-nav"
+                        aria-expanded="false"
+                        :aria-expanded="isMobileMenuOpen.toString()"
+                        @click="window.dispatchEvent(new CustomEvent('floppy:mobile-menu', { detail: { open: !isMobileMenuOpen } }))"
+                        class="flex w-full flex-col items-center justify-center gap-0.5 text-[11px] leading-none text-[var(--color-text-muted)] transition-colors duration-200 hover:text-[var(--color-text)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--color-accent) aria-[current=page]:text-(--color-accent) aria-expanded:text-(--color-accent)">
+                  {% include "app/icons/hamburger.svg" with classes="w-6 h-6" %}
+                  <span>{% translate "Menu" %}</span>
+                </button>
+              </li>
+            </ul>
+          </nav>
         {% endif %}
 
         {# Main content #}
@@ -385,18 +441,6 @@
               {% endif %}
               {% shell_topbar_react as shell_topbar %}{% if shell_topbar.props %}{{ shell_topbar.props|json_script:shell_topbar.id }}{% endif %}<div data-shell-root data-props-id="{{ shell_topbar.id }}">
               <div class="flex items-center justify-between lg:justify-center gap-2 h-16 min-w-0">
-                {# Mobile: sidebar toggle button #}
-                {% if not public_view|default:False %}
-                  <button @click="isMobileMenuOpen = !isMobileMenuOpen"
-                          :aria-expanded="isMobileMenuOpen"
-                          aria-controls="sidebar-nav"
-                          aria-label="{% translate 'Toggle navigation menu' %}"
-                          class="lg:hidden pe-3 text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-(--color-accent) rounded-sm cursor-pointer">
-                    {% include "app/icons/hamburger.svg" with classes="w-6 h-6" %}
-
-                  </button>
-                {% endif %}
-
                 {# Search bar #}
                 {% if not public_view|default:False %}
                   <div class="relative grow min-w-0 max-w-2xl max-lg:max-w-none">
@@ -528,7 +572,7 @@
               </div>
             </div>
           </div>
-          <main class="flex-1 relative bg-[var(--color-page-bg)]">
+          <main class="flex-1 relative bg-[var(--color-page-bg)] max-lg:pb-[calc(var(--mobile-nav-height)+var(--safe-bottom))]">
             <div id="nav-skeleton"
                  class="nav-skeleton container mx-auto max-lg:max-w-none pt-6 pb-[max(1.5rem,var(--safe-bottom))] sm:pb-[max(3rem,var(--safe-bottom))] pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:pl-[max(2rem,var(--safe-left))] sm:pr-[max(2rem,var(--safe-right))]"
                  aria-hidden="true"
@@ -632,7 +676,7 @@
     <aside data-pwa-install="true"
            hidden
            aria-labelledby="pwa-install-title"
-           class="fixed bottom-4 left-4 right-4 z-50 mx-auto max-w-sm rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-[var(--color-text)] shadow-2xl sm:left-auto sm:mx-0">
+           class="fixed bottom-4 max-lg:bottom-[calc(var(--mobile-nav-height)+var(--safe-bottom)+1rem)] left-4 right-4 z-50 mx-auto max-w-sm rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-[var(--color-text)] shadow-2xl sm:left-auto sm:mx-0">
       <div class="flex items-start gap-3">
         <img src="{% static 'favicon/android-chrome-192x192.png' %}"
              alt=""

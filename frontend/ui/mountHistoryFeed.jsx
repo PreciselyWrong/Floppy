@@ -470,7 +470,7 @@ function Adapter({ host, props }) {
       refreshFeed(failed?.target || window.location.href, failed?.updateUrl);
     }}>
     {createPortal(<HistoryFilterFab label={props.labels?.filters || 'Filter'} count={model.filters?.activeCount}
-      style={{ position: 'fixed', right: 'max(24px, var(--safe-right, 0px))', zIndex: 40 }}
+      style={{ position: 'fixed', right: 'max(24px, var(--safe-right, 0px))', bottom: 'var(--floating-action-bottom, 24px)', zIndex: 40 }}
       palette={palette} onPress={() => { loadFilterOptions(); setFiltersOpen(true); }} />, document.body)}
     <HistoryActivityDialog
       entry={activityEntry}
