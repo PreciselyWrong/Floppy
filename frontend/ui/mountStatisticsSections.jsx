@@ -32,6 +32,8 @@ function readPalette() {
   return {
     background: token('--color-page-bg', '#18181b'),
     surface: surfaceColor(css, token),
+    // Menus float over content, so they keep the theme surface fully opaque.
+    menuSurface: token('--color-surface', '#27272a'),
     surfaceStrong: token('--color-surface-strong', '#3f3f46'),
     surfaceMuted: token('--color-surface-muted', '#52525b'),
     border: token('--color-surface-border', token('--color-border', '#3f3f46')),

@@ -41,6 +41,8 @@ function readPalette() {
     light: css.colorScheme === 'light',
     background: token('--color-page-bg', '#18181b'),
     surface: surfaceColor(css, token),
+    // Menus float over content, so they keep the theme surface fully opaque.
+    menuSurface: token('--color-surface', '#27272a'),
     surfaceStrong: token('--color-surface-strong', '#3f3f46'),
     surfaceMuted: token('--color-surface-muted', '#52525b'),
     border: token('--color-surface-border', token('--color-border', '#3f3f46')),
@@ -304,8 +306,13 @@ function Adapter({ props }) {
       : selectedTypes.length > 1
         ? mergeSummary(selectedTypes.map(type => props.types?.[type]).filter(Boolean))
         : props.all;
+    const translate = window.gettext || (message => message);
     return {
-      summary: summary || {},
+      summary: summary ? {
+        ...summary,
+        typeLabel: summary.typeLabel && translate(summary.typeLabel),
+        typeFlavor: summary.typeFlavor && translate(summary.typeFlavor),
+      } : {},
       highlightGoals: props.highlightGoals || {},
       rankings: props.rankings,
       rankingRange: props.rankingRange,
@@ -333,6 +340,17 @@ function Adapter({ props }) {
       model={model}
       palette={palette}
       labels={{
+        spent: translate("You've spent"),
+        read: translate("You've read"),
+        hours: translate('hours'),
+        with: translate('with'),
+        across: translate('across'),
+        perDay: translate('per day'),
+        daysOf: translate("That's"),
+        days: translate('days of'),
+        keepExploring: translate('. Keep exploring.'),
+        day: translate('day'),
+        daysLabel: translate('days'),
         averageDaily: translate('Avg. Daily'),
         averageRating: translate('Avg. Rating'),
         completion: translate('Completion'),
