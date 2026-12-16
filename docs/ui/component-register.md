@@ -518,6 +518,10 @@ Shared MediaCard preserves the accepted status-specific icon shapes and colors, 
 
 - Native presentation: `MediaCard` row layout accepts `model.rowSplit` and `model.rowWidth` (native search list only) to put title and actions on one line like the web list rows. Web unchanged. Verification: browser (Expo web) only; iOS and Android not verified.
 
+### HISTORY: phone filter entry and touch sizes
+
+- Update 2026-12-16 (mobile audit, 375px and 390px): below lg the floating Filter button (`HistoryFilterFab`, `testID="history-filter-fab"`) is hidden, so the header Filter button is the single phone entry point. That header button dispatches `history-filter-open`, which `mountHistoryFeed.jsx` now listens for to open the React filter dialog. Desktop keeps both. `MonthButton` gains a 7px hit slop (pill unchanged). Family chips reach 44px and wrap below lg.
+
 ### HISTORY — background refresh indicator
 
 `HistoryFeed` shows a background refresh as a small spinner beside the month label instead of the "Refreshing history in background..." banner (web and Expo share it; the refresh-failed notice stays). Expo `HistoryScreen` keeps the last loaded pages per signed-in session and shows them at once on a revisit while the fresh copy loads. On web the month header is server-rendered, so the spinner lives in `history.html` (cleared by the cache poller's new `onStop` hook) and its month and year links use `hx-boost`, swapping the page in place instead of a full reload (Back still does a full load, as with other boosted pages). Browser and Expo logic only; iOS and Android runtime unverified.
@@ -554,6 +558,8 @@ GlobalSearch reports a picked media type through `onTypeChange`; the web adapter
 - Web parity pass against v26.10.29: selected source and layout buttons use indigo-600 like the release page, the layout toggle draws the grid and list icons, and source pills are 14px regular.
 
 ### RAILS — Horizontal scrolling and load more
+
+- Update 2026-12-16 (mobile audit): `RailTitle` takes `wrap`; `Rail` passes it when a `titleDetail` is present, so search shelf headers (for example "Online results • The Movie Database") wrap instead of truncating. Rows without a detail keep one line.
 
 Rail retains optional per-item width and card windowing APIs. The Statistics Highlights rail uses the measured content width to fit two evenly sized cards and one gap on narrow layouts. It sets the end padding to zero to align the trailing card when scrolled to the end. Native Home/Search use WindowedRail to mount nearby cards; web retains its established DOM/image lazy-loading behavior. This native-specific mount policy is documented beside WindowedRail and is not a visual redesign. Existing ownership, web consumers and retirement conditions remain.
 

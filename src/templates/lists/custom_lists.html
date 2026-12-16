@@ -32,15 +32,17 @@
       </div>
       <div class="flex items-center gap-2">
         <a href="{% url 'user_profile' request.user.username %}"
-           class="flex items-center px-4 py-2 bg-[var(--color-surface-strong)] text-[var(--color-text)] rounded-md hover:bg-[var(--color-surface-hover)] transition-colors cursor-pointer">
-          {% include "app/icons/person.svg" with classes="w-5 h-5 mr-2" %}
-          {% translate "Public Profile" %}
+           aria-label="{% translate "Public Profile" %}"
+           class="flex items-center whitespace-nowrap px-4 max-[399.98px]:px-2.5 py-2 bg-[var(--color-surface-strong)] text-[var(--color-text)] rounded-md hover:bg-[var(--color-surface-hover)] transition-colors cursor-pointer">
+          {% include "app/icons/person.svg" with classes="w-5 h-5 max-[399.98px]:mr-0 mr-2" %}
+          <span class="max-[399.98px]:hidden">{% translate "Public Profile" %}</span>
         </a>
         <div class="relative inline-flex" x-data="{ open: false }">
           <button @click="listMode = 'manual'; showModal = true"
-                  class="flex items-center px-4 py-2 bg-indigo-600 text-white rounded-l-md hover:bg-indigo-700 transition-colors cursor-pointer border-r border-indigo-500">
-            {% include "app/icons/plus.svg" with classes="w-5 h-5 mr-2" %}
-            {% translate "New List" %}
+                  aria-label="{% translate "New List" %}"
+                  class="flex items-center whitespace-nowrap px-4 max-[399.98px]:px-2.5 py-2 bg-indigo-600 text-white rounded-l-md hover:bg-indigo-700 transition-colors cursor-pointer border-r border-indigo-500">
+            {% include "app/icons/plus.svg" with classes="w-5 h-5 max-[399.98px]:mr-0 mr-2" %}
+            <span class="max-[399.98px]:hidden">{% translate "New List" %}</span>
           </button>
           <button @click="open = !open"
                   class="flex items-center px-2 py-2 bg-indigo-600 text-white rounded-r-md hover:bg-indigo-700 transition-colors cursor-pointer"

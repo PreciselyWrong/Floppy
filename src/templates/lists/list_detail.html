@@ -77,12 +77,12 @@
         <div class="hidden sm:flex mb-4 items-center gap-2">
           <div class="relative inline-flex" x-data="{ open: false }" @click.outside="open = false">
             <a href="{% url 'list_add_item' custom_list.id %}"
-               class="h-10 inline-flex items-center gap-2 px-4 bg-indigo-600 text-white rounded-l-md hover:bg-indigo-700 transition-colors cursor-pointer border-r border-indigo-500 whitespace-nowrap">
+               class="max-lg:h-11 h-10 inline-flex items-center gap-2 px-4 bg-indigo-600 text-white rounded-l-md hover:bg-indigo-700 transition-colors cursor-pointer border-r border-indigo-500 whitespace-nowrap">
               {% include "app/icons/list-add.svg" with classes="w-4 h-4" %}
               <span class="text-sm">{% translate "Add New Item" %}</span>
             </a>
             <button @click="open = !open"
-                    class="h-10 inline-flex items-center px-2 bg-indigo-600 text-white rounded-r-md hover:bg-indigo-700 transition-colors cursor-pointer"
+                    class="relative touch-target max-lg:h-11 max-lg:min-w-11 max-lg:justify-center h-10 inline-flex items-center px-2 bg-indigo-600 text-white rounded-r-md hover:bg-indigo-700 transition-colors cursor-pointer"
                     aria-label="{% translate "More list actions" %}"
                     type="button">
               {% include "app/icons/chevron-down.svg" with classes="w-4 h-4" %}
@@ -138,19 +138,19 @@
           <div class="relative inline-flex" x-data="{ open: false }" @click.outside="open = false">
             {% if recommendation_count > 0 %}
               <a href="{% url 'list_recommendations' custom_list.id %}"
-                 class="h-10 inline-flex items-center gap-2 px-4 bg-indigo-600 text-white rounded-l-md hover:bg-indigo-700 transition-colors cursor-pointer border-r border-indigo-500 whitespace-nowrap">
+                 class="max-lg:h-11 h-10 inline-flex items-center gap-2 px-4 bg-indigo-600 text-white rounded-l-md hover:bg-indigo-700 transition-colors cursor-pointer border-r border-indigo-500 whitespace-nowrap">
                 {% include "app/icons/bell.svg" with classes="w-4 h-4" %}
                 <span class="text-sm">{% translate "View Recommendations" %}</span>
               </a>
             {% else %}
               <a href="{% url 'recommend_item' custom_list.id %}"
-                 class="h-10 inline-flex items-center gap-2 px-4 bg-indigo-600 text-white rounded-l-md hover:bg-indigo-700 transition-colors cursor-pointer border-r border-indigo-500 whitespace-nowrap">
+                 class="max-lg:h-11 h-10 inline-flex items-center gap-2 px-4 bg-indigo-600 text-white rounded-l-md hover:bg-indigo-700 transition-colors cursor-pointer border-r border-indigo-500 whitespace-nowrap">
                 {% include "app/icons/list-add.svg" with classes="w-4 h-4" %}
                 <span class="text-sm">{% translate "Recommend Item" %}</span>
               </a>
             {% endif %}
             <button @click="open = !open"
-                    class="h-10 inline-flex items-center px-2 bg-indigo-600 text-white rounded-r-md hover:bg-indigo-700 transition-colors cursor-pointer"
+                    class="relative touch-target max-lg:h-11 max-lg:min-w-11 max-lg:justify-center h-10 inline-flex items-center px-2 bg-indigo-600 text-white rounded-r-md hover:bg-indigo-700 transition-colors cursor-pointer"
                     aria-label="{% translate "More list actions" %}"
                     type="button">
               {% include "app/icons/chevron-down.svg" with classes="w-4 h-4" %}
