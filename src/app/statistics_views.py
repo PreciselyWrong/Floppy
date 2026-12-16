@@ -778,9 +778,16 @@ def _build_statistics_react_props(user, context, statistics_data):
 
     def summary_for(media_type, comparison):
         row = summary_stats_by_type.get(media_type) or {}
-        return _statistics_summary_model(
+        summary = _statistics_summary_model(
             media_type, row, comparison, comparison_period
         )
+        # Books record pages, not time: without this the headline reads "0 hours".
+        if media_type == MediaTypes.BOOK.value:
+            units = (context.get("book_consumption") or {}).get("units") or {}
+            summary["unitTotal"] = round(units.get("total") or 0)
+            summary["unitPerDay"] = units.get("per_day") or 0
+            summary["unitLabel"] = gettext("pages")
+        return summary
 
     summary_all = summary_for("all", total_comparison)
     range_days = _statistics_range_days(

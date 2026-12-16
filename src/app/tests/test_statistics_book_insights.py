@@ -301,6 +301,21 @@ class BookInsightsOverviewPropsTests(BookInsightsFixture):
         self.assertIn("book-ratings", panels)
         self.assertEqual(book["note"], "")
 
+    def test_book_summary_counts_pages_read_not_hours(self):
+        self._book("paged", pages=320, progress=320, span_days=4)
+
+        self.client.force_login(self.user)
+        from django.urls import reverse
+
+        response = self.client.get(
+            reverse("statistics") + "?start-date=2025-01-01&end-date=2025-12-31"
+        )
+        book = response.context["statistics_react_props"]["summary"]["types"]["book"]
+
+        self.assertEqual(book["totalHours"], 0)
+        self.assertEqual(book["unitTotal"], 320)
+        self.assertEqual(book["unitLabel"], "pages")
+
     def test_undated_completions_are_noted_on_the_book_overview(self):
         self._book("dated", pages=320, span_days=2)
         self._book("undated", end=None)
