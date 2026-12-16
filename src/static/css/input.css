@@ -1330,6 +1330,29 @@ html.light .theme-toggle-icon-moon {
   outline: none;
 }
 
+/* The header Filter button serves phones; the floating copy would duplicate it and cover the list. */
+@media (max-width: 1023.98px) {
+  [data-testid="history-filter-fab"] {
+    display: none;
+  }
+}
+
+/* Below lg the chips wrap instead of scrolling sideways, so none is cut at the edge. */
+@media (max-width: 1023.98px) {
+  .history-timeline-filters {
+    overflow: visible;
+  }
+
+  .history-timeline-filters > div {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .history-timeline-chip {
+    min-height: 2.75rem;
+  }
+}
+
 .history-timeline-chip-active {
   border-color: var(--color-link);
   background: var(--color-surface-strong);
@@ -1774,6 +1797,26 @@ button,
   .preferences-actions,
   .preferences-actions-status-dot {
     transition: none !important;
+  }
+}
+
+/* Below lg a control keeps its look but gets a 44px hit area: the ::after is invisible and clickable. */
+@media (max-width: 1023.98px) {
+  .touch-target::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 2.75rem);
+    height: max(100%, 2.75rem);
+    transform: translate(-50%, -50%);
+  }
+}
+
+/* Below lg the bottom tab bar covers the viewport edge; the sticky bar must sit above it. */
+@media (max-width: 1023.98px) {
+  .preferences-actions {
+    bottom: calc(var(--mobile-nav-height) + var(--safe-bottom) + 0.5rem);
   }
 }
 
@@ -4963,6 +5006,11 @@ button,
     text-overflow: clip;
   }
 
+  /* Phones stack the list filters so the sort label keeps its full width. */
+  .lists-filter-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .media-filter-toolbar {
     display: grid !important;
     /* The shared filter bar is one child that lays out its own three dropdowns
@@ -5327,6 +5375,14 @@ button,
 .media-card-title-hover-1 { --card-title-hover-lines: 1; }
 .media-card-title-hover-2 { --card-title-hover-lines: 2; }
 .media-card-title-hover-3 { --card-title-hover-lines: 3; }
+
+/* Phones read titles over two lines; wider screens keep the card title setting. */
+@media (max-width: 39.99rem) {
+  .media-card-title-row,
+  .media-card-title {
+    --card-title-rest-lines: 2;
+  }
+}
 
 /* Tier board on a list page (lists/components/tier_board.html). */
 .tier-row {

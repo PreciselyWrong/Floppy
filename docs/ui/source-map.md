@@ -1544,7 +1544,7 @@ Track dialog layout restore: `TrackForm.jsx`, `TrackFormTabs.jsx`, `SelectField.
 - `frontend/ui/ProgressDetailTheme.web.jsx`
 - `frontend/ui/ProgressDialog.jsx`
 - `frontend/ui/ProgressShowCard.jsx`
-- `frontend/ui/Rail.jsx` (shared horizontal rail; Statistics uses zero end padding to align two cards with its content edges)
+- `frontend/ui/Rail.jsx` (shared horizontal rail; a `titleDetail` wraps through `RailTitle` `wrap`; Statistics uses zero end padding to align two cards with its content edges)
 - `frontend/ui/Rail.web.jsx` (also warms posters ahead of the scroll once the screen's own have loaded)
 - `frontend/ui/RatingChip.jsx`
 - `frontend/ui/NumberPickerRow.jsx`

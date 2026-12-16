@@ -347,6 +347,15 @@
                   {% include "app/icons/moon.svg" with classes="w-5 h-5" %}
                   <span>{% trans "Appearance" %}</span>
                 </a>
+                {% if user.is_authenticated and user.theme|is_basic_theme %}
+                <button type="button"
+                        onclick="floppyToggleTheme()"
+                        class="lg:hidden flex w-full items-center space-x-3 px-4 py-2 rounded-md text-sm text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover-dim)] transition-colors duration-200 cursor-pointer">
+                  {% include "app/icons/sun.svg" with classes="w-5 h-5 theme-toggle-icon-sun" %}
+                  {% include "app/icons/moon.svg" with classes="w-5 h-5 theme-toggle-icon-moon" %}
+                  <span>{% translate "Toggle theme" %}</span>
+                </button>
+                {% endif %}
                 <a href="{{ account_url }}"
                    hx-boost="true"
                    class="flex items-center space-x-3 px-4 py-2 rounded-md transition-colors duration-200 text-sm {% if request.path == account_url or request.path == notifications_url or request.path == sidebar_url or request.path == ui_preferences_url or request.path == preferences_url or request.path == home_screen_url or request.path == integrations_url or request.path == import_url or request.path == export_url or request.path == mal_export_url %}text-[var(--color-text)] bg-[var(--color-border)]{% else %}text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover-dim)]{% endif %}">
@@ -476,7 +485,7 @@
                           <button type="submit"
                                   x-ref="searchButton"
                                   aria-label="{% translate 'Search' %}"
-                                  class="absolute left-2 top-1/2 transform -translate-y-1/2 text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-(--color-accent) rounded-sm cursor-pointer">
+                                  class="touch-target absolute left-2 top-1/2 transform -translate-y-1/2 text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-(--color-accent) rounded-sm cursor-pointer">
                             {% include "app/icons/magnifying-glass.svg" with classes="w-5 h-5" %}
 
                           </button>
