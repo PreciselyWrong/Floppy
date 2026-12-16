@@ -374,7 +374,7 @@
           {# Phone tabs: the main destinations, with Menu opening the drawer. Hidden from lg up, where the sidebar stays in place. #}
           {% url 'home' as home_url %}
           {% url 'search' as search_url %}
-          {% url 'lists' as lists_url %}
+          {% url 'statistics' as statistics_url %}
           {% url 'history' as history_url %}
           <nav data-mobile-bottom-nav
                aria-label="{% translate 'Navigation' %}"
@@ -398,11 +398,11 @@
                 </a>
               </li>
               <li class="flex min-w-0">
-                <a href="{{ lists_url }}"
-                   {% if request.path == lists_url %}aria-current="page"{% endif %}
+                <a href="{{ statistics_url }}"
+                   {% if request.path == statistics_url %}aria-current="page"{% endif %}
                    class="flex w-full flex-col items-center justify-center gap-0.5 text-[11px] leading-none text-[var(--color-text-muted)] transition-colors duration-200 hover:text-[var(--color-text)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--color-accent) aria-[current=page]:text-(--color-accent) aria-expanded:text-(--color-accent)">
-                  {% include "app/icons/folder-plus.svg" with classes="w-6 h-6" %}
-                  <span>{% translate "Lists" %}</span>
+                  {% include "app/icons/bars-pyramid.svg" with classes="w-6 h-6" %}
+                  <span>{% translate "Statistics" %}</span>
                 </a>
               </li>
               <li class="flex min-w-0">

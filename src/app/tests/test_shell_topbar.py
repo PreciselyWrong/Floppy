@@ -49,11 +49,13 @@ class ShellTopbarTest(TestCase):
 
     def test_mobile_bottom_nav_marks_the_current_destination(self):
         """The bottom bar links the primary tabs and marks only the current one."""
-        html = self.client.get(reverse("lists")).content.decode()
+        html = self.client.get(reverse("statistics")).content.decode()
         nav = self.bottom_nav(html)
         current = re.findall(r'<a\b[^>]*aria-current="page"[^>]*>', nav)
         self.assertEqual(len(current), 1)
-        self.assertIn(f'href="{reverse("lists")}"', current[0])
+        self.assertIn(f'href="{reverse("statistics")}"', current[0])
+        # Lists stay reachable from the Menu drawer, not the tab bar.
+        self.assertNotIn(f'href="{reverse("lists")}"', nav)
         self.assertIn(f'href="{reverse("home")}"', nav)
         self.assertIn(f'href="{reverse("search")}"', nav)
         self.assertIn(f'href="{reverse("history")}"', nav)
