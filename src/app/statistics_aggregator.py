@@ -1,7 +1,9 @@
 """Range-level statistics aggregator — extracted from statistics_cache.py."""
 
 import calendar
+import contextlib
 import copy
+import functools
 import heapq
 import itertools
 import logging
@@ -15,6 +17,7 @@ from django.apps import apps
 from django.conf import settings
 from django.core.cache import cache
 from django.db.models import Model
+from django.urls import get_script_prefix, get_urlconf, set_script_prefix, set_urlconf
 from django.utils import timezone
 from django.utils.translation import gettext_noop
 
@@ -3100,6 +3103,44 @@ def _build_consumption_stats_by_type(
 # --- The range aggregate ---------------------------------------------------
 
 
+_WORKER_URLCONF = "config.celery_urls"
+
+
+@contextlib.contextmanager
+def _app_routes():
+    """Let ``reverse()`` find app pages while a Celery worker builds statistics.
+
+    Workers run with an empty ROOT_URLCONF and never handle a request, so the
+    highlight links built during aggregation raised NoReverseMatch and no
+    snapshot was ever refreshed. ``app.urls`` is mounted at the site root and
+    imports cleanly in a worker (``config.urls`` needs allauth, which workers
+    leave out). The BASE_URL subpath is applied by hand for the same reason as
+    in ``integrations.plex_cover``.
+    """
+    if settings.ROOT_URLCONF != _WORKER_URLCONF or get_urlconf() is not None:
+        yield
+        return
+    prefix = get_script_prefix()
+    set_urlconf("app.urls")
+    if prefix == "/" and settings.FORCE_SCRIPT_NAME:
+        set_script_prefix(settings.FORCE_SCRIPT_NAME)
+    try:
+        yield
+    finally:
+        set_urlconf(None)
+        set_script_prefix(prefix)
+
+
+def _with_app_routes(func):
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        with _app_routes():
+            return func(*args, **kwargs)
+
+    return wrapper
+
+
+@_with_app_routes
 def _aggregate_statistics_from_days(
     user,
     day_list,
