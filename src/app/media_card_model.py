@@ -439,7 +439,7 @@ def _corner_chips(ctx, media_type):
             "kind": "series-position",
             "text": f"#{number}",
             "title": _("Book %(value_1)s in series") % {"value_1": number},
-            "position": "bottom-left",
+            "position": "top-right",
         })
     done = ctx.get("collection_completeness")
     if done and done.get("is_partial"):
