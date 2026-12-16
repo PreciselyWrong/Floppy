@@ -43,7 +43,7 @@ from app.models import (
     Status,
     VideoPlay,
 )
-from app.play_duration import elapsed_minutes
+from app.play_duration import has_dated_span
 
 logger = logging.getLogger(__name__)
 
@@ -491,8 +491,7 @@ def build_history_index(
             else Game.objects.none()
         )
         for game in _spans_overlapping(games, bounds).iterator():
-            total_minutes = game.progress or elapsed_minutes(game.start_date, game.end_date)
-            if total_minutes <= 0:
+            if not game.progress and not has_dated_span(game.start_date, game.end_date):
                 continue
             start_dt = game.start_date or game.end_date or game.created_at
             end_dt = game.end_date or game.start_date or game.created_at
@@ -525,7 +524,7 @@ def build_history_index(
         )
         for boardgame in _spans_overlapping(boardgames, bounds).iterator():
             total_plays = boardgame.progress or 0
-            if total_plays <= 0 and not elapsed_minutes(boardgame.start_date, boardgame.end_date):
+            if total_plays <= 0 and not has_dated_span(boardgame.start_date, boardgame.end_date):
                 continue
             start_dt = (
                 boardgame.start_date or boardgame.end_date or boardgame.created_at
