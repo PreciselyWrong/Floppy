@@ -940,7 +940,7 @@
         <div x-show="isMediaTypeVisible('book')">
           <div data-statistics-sections-root data-section="overview" data-props-id="statistics-overview-book">
           {{ statistics_react_props.sections.overviews.book|json_script:"statistics-overview-book" }}
-          {% include "app/components/reading_consumption_section.html" with media_name=_("Books") consumption=book_consumption media_type_slug='book' chart_prefix='book' top_rated_list=top_rated_book show_top_authors=True %}
+          {% include "app/components/reading_consumption_section.html" with media_name=_("Books") consumption=book_consumption media_type_slug='book' chart_prefix='book' top_rated_list=top_rated_book show_top_authors=True show_reading_insights=True %}
         </div>
         </div>
       {% endif %}

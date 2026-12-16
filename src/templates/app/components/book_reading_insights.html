@@ -1,0 +1,113 @@
+{% load i18n %}
+
+<div class="bg-[var(--color-surface-strong)] rounded-lg p-3 sm:p-4 space-y-4" data-book-insights>
+  <div class="flex flex-col space-y-1">
+    <h3 class="text-sm font-medium uppercase tracking-wide text-[var(--color-text-secondary)]">{% translate "Reading Insights" %}</h3>
+    <p class="text-xs text-[var(--color-text-muted)]">
+      {% translate "Finished means completed with an end date in this range." %}
+      {% if insights.undated_completed %}
+        {% blocktranslate trimmed with value_1=insights.undated_completed count counter=insights.undated_completed %}{{ value_1 }} completed book without an end date counts in all-time totals only.{% plural %}{{ value_1 }} completed books without an end date count in all-time totals only.{% endblocktranslate %}
+      {% endif %}
+    </p>
+  </div>
+
+  <div class="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+    <div class="bg-[var(--color-surface)] rounded-lg p-3" data-book-insight="finished">
+      <p class="text-xs text-[var(--color-text-muted)]">{% translate "Books Finished" %}</p>
+      <p class="text-2xl font-semibold text-[var(--color-text)]">{{ insights.finished.count }}</p>
+      {% if insights.finished.count_change is not None %}
+        <p class="text-xs text-[var(--color-text-muted)]">{% translate "vs previous period" %}: {% if insights.finished.count_change > 0 %}+{% endif %}{{ insights.finished.count_change }}</p>
+      {% endif %}
+    </div>
+    <div class="bg-[var(--color-surface)] rounded-lg p-3" data-book-insight="pages">
+      <p class="text-xs text-[var(--color-text-muted)]">{% translate "Pages in Finished Books" %}</p>
+      <p class="text-2xl font-semibold text-[var(--color-text)]">{{ insights.finished.pages }}</p>
+      {% if insights.finished.pages_change is not None %}
+        <p class="text-xs text-[var(--color-text-muted)]">{% translate "vs previous period" %}: {% if insights.finished.pages_change > 0 %}+{% endif %}{{ insights.finished.pages_change }}</p>
+      {% endif %}
+    </div>
+    <div class="bg-[var(--color-surface)] rounded-lg p-3" data-book-insight="rating">
+      <p class="text-xs text-[var(--color-text-muted)]">{% translate "Average Rating" %}</p>
+      {% if insights.rating.average is not None %}
+        <p class="text-2xl font-semibold text-[var(--color-text)]">{{ insights.rating.average }}</p>
+        <p class="text-xs text-[var(--color-text-muted)]">{% blocktranslate trimmed with value_1=insights.rating.rated count counter=insights.rating.rated %}from {{ value_1 }} rated book{% plural %}from {{ value_1 }} rated books{% endblocktranslate %}</p>
+      {% else %}
+        <p class="text-2xl font-semibold text-[var(--color-text-muted)]">-</p>
+      {% endif %}
+    </div>
+    <div class="bg-[var(--color-surface)] rounded-lg p-3" data-book-insight="currently-reading">
+      <p class="text-xs text-[var(--color-text-muted)]">{% translate "Currently Reading" %}</p>
+      <p class="text-2xl font-semibold text-[var(--color-text)]">{{ insights.currently_reading }}</p>
+    </div>
+    <div class="bg-[var(--color-surface)] rounded-lg p-3" data-book-insight="length">
+      <p class="text-xs text-[var(--color-text-muted)]">{% translate "Average Length" %}</p>
+      <p class="text-2xl font-semibold text-[var(--color-text)]">{{ insights.page_buckets.average }}</p>
+      <p class="text-xs text-[var(--color-text-muted)]">{% translate "pages" %}</p>
+    </div>
+    <div class="bg-[var(--color-surface)] rounded-lg p-3" data-book-insight="duration">
+      <p class="text-xs text-[var(--color-text-muted)]">{% translate "Average Reading Time" %}</p>
+      {% if insights.duration.average_days is not None %}
+        <p class="text-2xl font-semibold text-[var(--color-text)]">{{ insights.duration.average_days }}</p>
+        <p class="text-xs text-[var(--color-text-muted)]">{% translate "days" %}</p>
+        {% if insights.duration.longest %}
+          <p class="text-xs text-[var(--color-text-muted)] truncate">{% translate "Longest" %}: {{ insights.duration.longest.title }} ({{ insights.duration.longest.days }})</p>
+        {% endif %}
+        {% if insights.duration.shortest %}
+          <p class="text-xs text-[var(--color-text-muted)] truncate">{% translate "Shortest" %}: {{ insights.duration.shortest.title }} ({{ insights.duration.shortest.days }})</p>
+        {% endif %}
+      {% else %}
+        <p class="text-2xl font-semibold text-[var(--color-text-muted)]">-</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+    <div class="bg-[var(--color-surface)] rounded-lg p-3">
+      <h4 class="text-xs font-medium uppercase tracking-wide text-[var(--color-text-secondary)] mb-3">{% translate "Length" %}</h4>
+      <ul class="space-y-2 text-sm text-[var(--color-text)]">
+        <li class="flex justify-between gap-3"><span>{% translate "Under 300 pages" %}</span><span class="font-semibold">{{ insights.page_buckets.under_300 }}</span></li>
+        <li class="flex justify-between gap-3"><span>{% translate "300 to 499 pages" %}</span><span class="font-semibold">{{ insights.page_buckets.300_499 }}</span></li>
+        <li class="flex justify-between gap-3"><span>{% translate "500 pages or more" %}</span><span class="font-semibold">{{ insights.page_buckets.500_plus }}</span></li>
+      </ul>
+    </div>
+
+    <div class="bg-[var(--color-surface)] rounded-lg p-3">
+      <h4 class="text-xs font-medium uppercase tracking-wide text-[var(--color-text-secondary)] mb-3">{% translate "Format" %}</h4>
+      {% if insights.formats %}
+        <ul class="space-y-2 text-sm text-[var(--color-text)]">
+          {% for format in insights.formats %}
+          <li class="flex justify-between gap-3"><span>{{ format.label }}</span><span class="font-semibold">{{ format.count }}</span></li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="text-sm text-[var(--color-text-muted)]">{% translate "No format data available." %}</p>
+      {% endif %}
+    </div>
+
+    <div class="bg-[var(--color-surface)] rounded-lg p-3">
+      <h4 class="text-xs font-medium uppercase tracking-wide text-[var(--color-text-secondary)] mb-3">{% translate "Rating Distribution" %}</h4>
+      {% if insights.rating.distribution %}
+        <ul class="space-y-2 text-sm text-[var(--color-text)]">
+          {% for row in insights.rating.distribution %}
+          <li class="flex justify-between gap-3"><span>{{ row.score }}</span><span class="font-semibold">{{ row.count }}</span></li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="text-sm text-[var(--color-text-muted)]">{% translate "No ratings yet." %}</p>
+      {% endif %}
+    </div>
+
+    <div class="bg-[var(--color-surface)] rounded-lg p-3">
+      <h4 class="text-xs font-medium uppercase tracking-wide text-[var(--color-text-secondary)] mb-3">{% translate "Series" %}</h4>
+      {% if insights.series %}
+        <ul class="space-y-2 text-sm text-[var(--color-text)]">
+          {% for series in insights.series %}
+          <li class="flex justify-between gap-3"><span class="truncate">{{ series.name }}</span><span class="font-semibold shrink-0">{{ series.count }}</span></li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="text-sm text-[var(--color-text-muted)]">{% translate "No series data available." %}</p>
+      {% endif %}
+    </div>
+  </div>
+</div>
