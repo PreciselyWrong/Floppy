@@ -5010,6 +5010,28 @@
           "evidence": "Android API 35 in Expo Go rendered the curated All Media winners and reached the history moments at the end of the same rail."
         }
       }
+    },
+    "frontend/ui/statisticsAxis.js": {
+      "components": [
+        "axisTicks",
+        "formatAxisTick",
+        "niceStep"
+      ],
+      "register": "STATISTICS",
+      "verification": {
+        "web": {
+          "status": "unverified",
+          "evidence": "Pending browser pass at 375px: axis labels stay within the card. Covered by scripts/statisticsAxis.test.mjs for tick count, step and label width."
+        },
+        "ios": {
+          "status": "unverified",
+          "evidence": "Pure JavaScript helper shared with the native StatisticsCharts bar chart; no simulator pass was exercised."
+        },
+        "android": {
+          "status": "unverified",
+          "evidence": "Pure JavaScript helper shared with the native StatisticsCharts bar chart; no emulator pass was exercised."
+        }
+      }
     }
   },
   "platform": {

@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { StatisticsState } from './StatisticsSummary';
+import { axisTicks, formatAxisTick } from './statisticsAxis.js';
 
 const DEFAULT_PALETTE = {
   background: '#181b2e',
@@ -129,13 +130,6 @@ function withAlpha(hex, alpha) {
 function formatChartHours(hours) {
   const minutes = Math.round(numberValue(hours) * 60);
   return `${Math.floor(minutes / 60)}h ${minutes % 60}min`;
-}
-
-function niceStep(max) {
-  if (max <= 5) return 1;
-  if (max <= 10) return 2;
-  if (max <= 40) return 5;
-  return 10;
 }
 
 function ChartCard({ title, copy, palette, children, headerRight, padding, flat }) {
@@ -408,12 +402,7 @@ function BarChart({
   if (!labels.length || total <= 0) {
     return <EmptyCopy text={emptyText} palette={palette} />;
   }
-  const max = Math.max(...values.map(numberValue));
-  const step = niceStep(max);
-  const top = Math.max(step, Math.ceil(max / step) * step);
-  const tickCount = Math.round(top / step);
-  const ticks = [];
-  for (let index = 0; index <= tickCount; index += 1) ticks.push(index * step);
+  const { top, ticks } = axisTicks(Math.max(...values.map(numberValue)));
   const labelHeight = rotateLabels ? 44 : 24;
   const labelStep = rotateLabels && labels.length > 12 ? 2 : 1;
   const chartHeight = height - labelHeight;
@@ -421,7 +410,7 @@ function BarChart({
   return <View accessible accessibilityRole="image" accessibilityLabel={accessibilityLabel}>
     <View style={[styles.barChart, { height: chartHeight }]}>
       <View style={styles.barAxis}>
-        {ticks.slice().reverse().map(tick => <Text key={tick} style={[styles.barTick, { color: MAX_TICK_COLOR }]}>{tick}</Text>)}
+        {ticks.slice().reverse().map(tick => <Text key={tick} style={[styles.barTick, { color: MAX_TICK_COLOR }]}>{formatAxisTick(tick)}</Text>)}
       </View>
       <View style={styles.barPlot}>
         {ticks.slice().reverse().map((tick, index) => <View key={tick} style={[styles.barGridLine, {
@@ -838,7 +827,7 @@ const styles = StyleSheet.create({
   heatmapDay: { fontSize: 14, lineHeight: 16, textAlign: 'right' },
   heatmapWeeks: { flexDirection: 'row' },
   barChart: { flexDirection: 'row' },
-  barAxis: { width: 32, justifyContent: 'space-between', paddingRight: 6 },
+  barAxis: { width: 40, justifyContent: 'space-between', paddingRight: 6 },
   barTick: { fontSize: 12, lineHeight: 14, textAlign: 'right', marginTop: -7 },
   barPlot: { flex: 1, minWidth: 0, justifyContent: 'flex-end' },
   barGridLine: { position: 'absolute', left: 0, right: 0, height: 1 },
@@ -847,7 +836,7 @@ const styles = StyleSheet.create({
   barFill: { borderRadius: 6, borderWidth: 1 },
   barValue: { fontSize: 10, lineHeight: 12, textAlign: 'center', marginBottom: 2 },
   barLabels: { flexDirection: 'row' },
-  barLabelSpacer: { width: 32 },
+  barLabelSpacer: { width: 40 },
   barLabelSlot: { flex: 1, alignItems: 'center', justifyContent: 'center', minWidth: 0, overflow: 'visible' },
   barLabel: { fontSize: 12, lineHeight: 14, textAlign: 'center' },
   ratingEmpty: { alignItems: 'center', justifyContent: 'center' },
