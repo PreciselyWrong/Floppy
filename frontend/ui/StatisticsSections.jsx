@@ -498,6 +498,7 @@ export function StatisticsMediaTypeOverview({
       <Text style={[styles.overviewEyebrow, { color: colors.textMuted }]}>{model.typeLabel}</Text>
       <Title size="bar" color={colors.text} style={styles.overviewHeading}>{model.title || copy.overviewTitle}</Title>
       {model.rangeLabel ? <Text style={[styles.overviewRange, { color: colors.textMuted }]}>{model.rangeLabel}</Text> : null}
+      {model.note ? <Text style={[styles.overviewRange, { color: colors.textMuted }]}>{model.note}</Text> : null}
     </View>
     {!hasContent
       ? <Text style={[styles.emptyCopy, { color: colors.textMuted }]}>{model.emptyCopy || copy.overviewEmpty}</Text>
@@ -505,7 +506,7 @@ export function StatisticsMediaTypeOverview({
         {facts.length ? <View style={[styles.factGrid, stacked && styles.factGridStacked]}>
           {facts.map(fact => <View key={fact.key || fact.label}
             accessible accessibilityLabel={`${fact.label}: ${fact.value}`}
-            style={[styles.factCard, { backgroundColor: colors.surfaceStrong, borderRadius: colors.radius }]}>
+            style={[styles.factCard, stacked && styles.factCardStacked, { backgroundColor: colors.surfaceStrong, borderRadius: colors.radius }]}>
             <Text style={[styles.factLabel, { color: colors.textSecondary }]}>{fact.label}</Text>
             <Text style={[styles.factValue, { color: colors.text }]}>{fact.value}</Text>
             {fact.copy ? <Text style={[styles.factCopy, { color: colors.textMuted }]}>{fact.copy}</Text> : null}
@@ -618,9 +619,10 @@ const styles = StyleSheet.create({
   overviewHeading: { lineHeight: 32 },
   overviewRange: { fontSize: 14, lineHeight: 20 },
   overviewBody: { gap: 16 },
-  factGrid: { flexDirection: 'row', gap: 16 },
-  factGridStacked: { flexDirection: 'column' },
+  factGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 16 },
+  factGridStacked: { gap: 12 },
   factCard: { flexGrow: 1, flexBasis: 180, padding: 12, gap: 2 },
+  factCardStacked: { flexBasis: '45%', minWidth: 140 },
   factLabel: { fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.6 },
   factValue: { fontSize: 20, fontWeight: '700' },
   factCopy: { fontSize: 12 },

@@ -883,7 +883,7 @@ Status: `Legacy`
 
 ## STATISTICS
 
-- `StatisticsMediaTypeOverview` is shared by web overview islands and the native Statistics screen; its stacked list panels constrain their width and truncate long titles. Server overview fragments remain fallbacks. Browser phone and desktop layouts and an iOS Expo Go preview were inspected; Android capture did not respond.
+- `StatisticsMediaTypeOverview` is shared by web overview islands and the native Statistics screen; its stacked list panels constrain their width and truncate long titles. Server overview fragments remain fallbacks. The Books overview takes its reading insights as facts, panels and a note from the server model. Browser phone and desktop layouts and an iOS Expo Go preview were inspected; Android capture did not respond.
 
 Status: `Partial / coexisting` — shared React islands and native presentation coexist with the server sources below.
 
