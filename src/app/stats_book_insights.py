@@ -22,17 +22,18 @@ from django.db.models import (
 )
 from django.db.models.functions import Coalesce
 from django.utils import timezone
+from django.utils.translation import gettext_lazy
 
 from app.models import Book, Status
 
 SERIES_LIMIT = 5
 
 FORMAT_LABELS = {
-    "audiobook": "Audiobook",
-    "ebook": "eBook",
-    "hardcover": "Hardcover",
-    "paperback": "Paperback",
-    "": "Unspecified",
+    "audiobook": gettext_lazy("Audiobook"),
+    "ebook": gettext_lazy("eBook"),
+    "hardcover": gettext_lazy("Hardcover"),
+    "paperback": gettext_lazy("Paperback"),
+    "": gettext_lazy("Unspecified"),
 }
 
 
@@ -109,8 +110,8 @@ def _format_section(finished):
     formats = [
         {
             "key": row["item__format"],
-            "label": FORMAT_LABELS.get(
-                row["item__format"], row["item__format"].title()
+            "label": str(
+                FORMAT_LABELS.get(row["item__format"], row["item__format"].title())
             ),
             "count": row["books"],
         }

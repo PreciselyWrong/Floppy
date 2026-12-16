@@ -258,31 +258,58 @@ class BookInsightsStatisticsWiringTests(BookInsightsFixture):
         self.assertEqual(insights["series"], [{"name": "Wired", "count": 1}])
 
 
-class BookInsightsPageTests(BookInsightsFixture):
-    def test_statistics_page_renders_reading_insights_for_books(self):
+class BookInsightsOverviewPropsTests(BookInsightsFixture):
+    def _overviews(self):
         from unittest.mock import patch
 
         from django.urls import reverse
 
-        self._book(
-            "page-book",
-            pages=320,
-            score=7,
-            end=timezone.now() - timedelta(days=1),
-            span_days=3,
-        )
         self.client.force_login(self.user)
-
         with patch(
             "app.statistics._get_media_metadata_for_statistics"
         ) as metadata_mock:
             metadata_mock.return_value = {"runtime": "2h"}
-            response = self.client.get(reverse("statistics"))
-
+            response = self.client.get(
+                reverse("statistics")
+                + "?start-date=2025-01-01&end-date=2025-12-31"
+            )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            response.context["book_consumption"]["insights"]["finished"]["count"], 1
-        )
-        content = response.content.decode()
-        self.assertIn("data-book-insights", content)
-        self.assertIn("Average Reading Time", content)
+        return response.context["statistics_react_props"]["sections"]["overviews"]
+
+    def test_book_overview_props_carry_the_reading_insights(self):
+        self._book("in-year-a", pages=320, progress=320, score=8, span_days=4, series="Saga")
+        self._book("in-year-b", pages=200, progress=200, score=6, fmt="audiobook")
+        self._book("last-year", pages=100, progress=100, end=PREVIOUS_YEAR_DAY)
+        self._book("reading", status=Status.IN_PROGRESS.value, pages=400)
+
+        book = self._overviews()["book"]
+
+        facts = {fact["key"]: fact for fact in book["facts"]}
+        self.assertEqual(facts["book-finished"]["value"], "2")
+        self.assertEqual(facts["book-finished"]["copy"], "vs previous period: +1")
+        self.assertEqual(facts["book-pages"]["value"], "320", "audiobooks add no pages")
+        self.assertEqual(facts["book-pages"]["copy"], "vs previous period: +220")
+        self.assertEqual(facts["book-rating"]["value"], "7")
+        self.assertEqual(facts["book-reading"]["value"], "1")
+        self.assertIn("book-duration", facts)
+        panels = {panel["key"]: panel for panel in book["panels"]}
+        series_items = panels["book-series"]["items"]
+        self.assertEqual(series_items[0]["title"], "Saga")
+        self.assertEqual(series_items[0]["subtitle"], "1 book")
+        self.assertIn("book-lengths", panels)
+        self.assertIn("book-formats", panels)
+        self.assertIn("book-ratings", panels)
+        self.assertEqual(book["note"], "")
+
+    def test_undated_completions_are_noted_on_the_book_overview(self):
+        self._book("dated", pages=320, span_days=2)
+        self._book("undated", end=None)
+
+        book = self._overviews()["book"]
+
+        self.assertIn("without an end date", book["note"])
+
+    def test_book_overview_has_no_insights_without_book_data(self):
+        self._book("previous-only", pages=200, progress=200, end=PREVIOUS_YEAR_DAY)
+
+        self.assertNotIn("book", self._overviews())

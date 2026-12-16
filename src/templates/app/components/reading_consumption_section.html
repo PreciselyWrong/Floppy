@@ -16,9 +16,6 @@
       <p class="text-lg font-semibold text-[var(--color-text)]">{{ consumption.listening.formatted }}</p>
     </div>
     {% endif %}
-    {% if show_reading_insights and consumption.insights.has_data %}
-      {% include "app/components/book_reading_insights.html" with insights=consumption.insights %}
-    {% endif %}
     {% if show_year_charts %}
     <div class="bg-[var(--color-surface-strong)] rounded-lg p-3 sm:p-4">
       <h3 class="text-sm font-medium uppercase tracking-wide text-[var(--color-text-secondary)] mb-4">{% blocktranslate trimmed with value_1=consumption.completion_label %}{{ value_1 }} by Year{% endblocktranslate %}</h3>
