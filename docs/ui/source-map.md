@@ -1581,6 +1581,7 @@ Track dialog layout restore: `TrackForm.jsx`, `TrackFormTabs.jsx`, `SelectField.
 - `frontend/ui/SmartRules.jsx`
 - `frontend/ui/StatisticsRankings.jsx`
 - `frontend/ui/statisticsHighlightScope.js`
+- `frontend/ui/statisticsAxis.js`
 - `frontend/ui/Spinner.jsx`
 - `frontend/ui/SpinnerTheme.web.jsx`
 - `frontend/ui/StatisticsCharts.jsx`

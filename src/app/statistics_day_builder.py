@@ -18,6 +18,7 @@ from app.play_duration import (
     boardgame_recorded_minutes,
     elapsed_minutes,
     elapsed_minutes_by_hour,
+    has_dated_span,
     play_minutes,
 )
 from app.statistics_day_cache import (
@@ -1589,7 +1590,7 @@ def build_stats_for_day(
             total_minutes = play_minutes(
                 row.get("start_date"), row.get("end_date"), recorded_minutes
             )
-            if total_minutes <= 0:
+            if total_minutes <= 0 and not has_dated_span(row.get("start_date"), row.get("end_date")):
                 continue
 
             end_dt = row.get("end_date")

@@ -243,7 +243,7 @@
 [data-statistics-preferences-root] [data-testid="stats-preferences-trigger"] {
   position: fixed;
   z-index: 40;
-  bottom: 24px;
+  bottom: var(--floating-action-bottom, 24px);
   right: max(24px, var(--safe-right));
   width: 56px;
   height: 56px;

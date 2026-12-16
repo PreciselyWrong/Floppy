@@ -481,7 +481,7 @@ class StatisticsBoardGameDayTests(TestCase):
         self.assertEqual(stats["top_played"][key][str(item.id)]["minutes"], 2)
         self.assertIn(str(item.id), stats["items"][key])
 
-    def test_multi_day_span_spreads_daily_time_without_counting_a_play(self):
+    def test_multi_day_span_without_runtime_counts_no_time(self):
         item = self._boardgame(
             "bg-span",
             3,
@@ -492,11 +492,12 @@ class StatisticsBoardGameDayTests(TestCase):
         stats = self._day_stats()
 
         key = MediaTypes.BOARDGAME.value
-        self.assertEqual(stats["daily_minutes_by_type"][key], 1440)
-        self.assertEqual(stats["totals"]["minutes_by_type"][key], 1440)
-        entry = stats["top_played"][key][str(item.id)]
-        self.assertEqual(entry["plays"], 0)
-        self.assertEqual(entry["duration_minutes"], 1440)
+        self.assertEqual(stats["daily_minutes_by_type"].get(key, 0), 0)
+        self.assertEqual(stats["totals"]["minutes_by_type"].get(key, 0), 0)
+        self.assertEqual(stats["hour_minutes"].get(key, {}), {})
+        entry = stats["top_played"].get(key, {}).get(str(item.id), {})
+        self.assertEqual(entry.get("plays", 0), 0)
+        self.assertEqual(entry.get("duration_minutes", 0), 0)
 
     def test_zero_progress_records_item_but_no_time(self):
         item = self._boardgame("bg-zero", 0, self.day, self.day)

@@ -1,9 +1,14 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from django.test import SimpleTestCase
 
-from app.play_duration import elapsed_minutes, elapsed_minutes_by_hour, play_minutes
+from app.play_duration import (
+    MAX_INFERRED_SESSION_HOURS,
+    elapsed_minutes,
+    elapsed_minutes_by_hour,
+    play_minutes,
+)
 
 
 class PlayDurationTests(SimpleTestCase):
@@ -11,7 +16,7 @@ class PlayDurationTests(SimpleTestCase):
         start = datetime(2026, 1, 1, tzinfo=UTC)
         end = datetime(2026, 1, 2, tzinfo=UTC)
         self.assertEqual(play_minutes(start, end, 45), 45)
-        self.assertEqual(play_minutes(start, end), 1440)
+        self.assertEqual(play_minutes(start, start + timedelta(hours=2)), 120)
 
     def test_missing_equal_and_reversed_dates_have_no_duration(self):
         start = datetime(2026, 1, 1, tzinfo=UTC)
@@ -50,3 +55,18 @@ class PlayDurationTests(SimpleTestCase):
             dict(elapsed_minutes_by_hour(start, end, start, end, zone)),
             {1: 30, 2: 30},
         )
+
+    def test_span_longer_than_one_session_is_tracking_not_play_time(self):
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        end = datetime(2026, 1, 20, tzinfo=UTC)
+        self.assertEqual(elapsed_minutes(start, end), 0)
+        self.assertEqual(elapsed_minutes(start, end, range_start=start, range_end=end), 0)
+        self.assertEqual(dict(elapsed_minutes_by_hour(start, end, start, end, UTC)), {})
+        self.assertEqual(play_minutes(start, end), 0)
+        self.assertEqual(play_minutes(start, end, 45), 45)
+
+    def test_session_at_the_cap_still_counts(self):
+        start = datetime(2026, 1, 1, 8, tzinfo=UTC)
+        end = start + timedelta(hours=MAX_INFERRED_SESSION_HOURS)
+        self.assertEqual(elapsed_minutes(start, end), MAX_INFERRED_SESSION_HOURS * 60)
+        self.assertEqual(elapsed_minutes(start, end + timedelta(minutes=1)), 0)
