@@ -68,16 +68,18 @@ async function renderCard(cornerChips) {
   return { container, view };
 }
 
-test('a related series book labels its number in the bottom-left corner', async () => {
+test('a related series book labels its number in the top-right corner, above the title band', async () => {
   const { container, view } = await renderCard([
-    { kind: 'series-position', text: '#2.5', title: 'Book 2.5 in series', position: 'bottom-left' },
+    { kind: 'series-position', text: '#2.5', title: 'Book 2.5 in series', position: 'top-right' },
   ]);
   const [badge] = findAll(container, node => node.attributes['aria-label'] === 'Book 2.5 in series');
   assert.ok(badge, 'the badge is announced with its series label');
   assert.equal(badge.textContent, '#2.5');
   assert.match(badge.attributes.class, /\babsolute\b/);
-  assert.match(badge.attributes.class, /\bbottom-2\b/);
-  assert.match(badge.attributes.class, /\bleft-2\b/);
+  assert.match(badge.attributes.class, /\btop-2\b/);
+  assert.match(badge.attributes.class, /\bright-2\b/);
+  // The related card's title band is an absolute z-10 layer over the poster bottom.
+  assert.match(badge.attributes.class, /\bz-20\b/);
   await act(async () => view.unmount());
 });
 

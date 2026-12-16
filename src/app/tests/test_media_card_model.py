@@ -142,7 +142,7 @@ class MediaCardModelTest(TestCase):
                 chips = [chip for chip in model["cornerChips"] if chip["kind"] == "series-position"]
                 self.assertEqual([chip["text"] for chip in chips], [text])
                 self.assertEqual(chips[0]["title"], f"Book {text[1:]} in series")
-                self.assertEqual(chips[0]["position"], "bottom-left")
+                self.assertEqual(chips[0]["position"], "top-right")
 
     def test_series_badge_needs_a_position_and_the_related_surface(self):
         """No position means no badge, and library cards keep their own corner chips."""
