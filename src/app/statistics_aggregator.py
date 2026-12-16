@@ -40,6 +40,7 @@ from app.statistics_talent import (
     STATISTICS_TOP_RATED_OVERALL,
     _aggregate_top_talent,
 )
+from app.stats_book_insights import build_book_reading_insights
 from app.stats_utils import _coerce_genre_list
 from app.templatetags import app_tags
 
@@ -2633,6 +2634,11 @@ def _build_reading_consumption(acc, user, media_type, start_date, end_date, row_
         "highlight_genres": highlight_genres,
         "top_genres": genre_items,
         "highlights": _reading_highlights(top_items, average_completed_length),
+        "insights": (
+            build_book_reading_insights(user, start_date, end_date)
+            if media_type == MediaTypes.BOOK.value
+            else None
+        ),
     }
 
 
