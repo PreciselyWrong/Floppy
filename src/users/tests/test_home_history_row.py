@@ -101,7 +101,8 @@ class HomeHistoryRowTests(TestCase):
         response = self.client.get(reverse("home_screen"))
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "History Row")
+        labels = response.context["home_screen_props"]["labels"]
+        self.assertEqual(labels["addHistory"], "History Row")
 
     @patch("users.home_screen.get_recent_history_entries")
     def test_htmx_pagination_renders_history_cards_and_progress_headers(

@@ -324,7 +324,9 @@ def build_statistics_rankings(acc, user, platforms, start, end, reading=None):
                         channel["count"] += row["count"]
             else:
                 content[kind].append(row)
-            if not row["minutes"]:
+            # Reading without a recorded session still counts by title: the
+            # fork gives long start-to-end spans no time (MAX_INFERRED_SESSION_HOURS).
+            if not row["minutes"] and kind not in READING:
                 continue
             for dimension, names in memberships.items():
                 names_by_key = {

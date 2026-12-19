@@ -13,7 +13,7 @@ from integrations.views import _ensure_plex_library_index_schedule
 class PlexLibraryIndexClientTests(TestCase):
     @patch("integrations.plex.requests.get")
     def test_library_scan_requests_guids_and_exact_item_type(self, mock_get):
-        response = Mock()
+        response = Mock(status_code=200)
         response.headers = {"Content-Type": "application/json"}
         response.json.return_value = {
             "MediaContainer": {"Metadata": [], "totalSize": 0}

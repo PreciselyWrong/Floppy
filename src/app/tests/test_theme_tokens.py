@@ -85,10 +85,64 @@ class ThemeTokenContractTests(SimpleTestCase):
             "gruvbox",
             "oled",
             "plex",
+            "graphite",
+            "aurora",
+            "midnight_emerald",
+            "rose_pine",
         }
 
         self.assertLessEqual(expected, set(THEME_PRESETS))
         self.assertEqual(set(THEME_PRESETS), set(ThemeChoices.values))
+
+    def test_modern_dark_themes_define_swatches_and_distinct_hover_dim(self):
+        """Every new modern theme has a swatch, dark color-scheme and visible sidebar hover."""
+        css = Path(settings.BASE_DIR, "static", "css", "input.css").read_text(
+            encoding="utf-8"
+        )
+        for theme in ("graphite", "aurora", "midnight_emerald", "rose_pine"):
+            with self.subTest(theme=theme):
+                self.assertIn(f".theme-swatch-{theme}", css)
+                block = re.search(
+                    rf"html\.{theme}\s*\{{(?P<body>.*?)\n\}}", css, re.DOTALL
+                )
+                self.assertIsNotNone(block, theme)
+                body = block.group("body")
+                self.assertIn("color-scheme: dark;", body)
+                self.assertIn("--color-accent-strong:", body)
+                self.assertIn("--color-accent-strong-hover:", body)
+                self.assertIn("--color-accent-strong-contrast:", body)
+                sidebar = re.search(r"--color-sidebar:\s*([^;]+);", body)
+                hover_dim = re.search(r"--color-hover-dim:\s*([^;]+);", body)
+                self.assertIsNotNone(sidebar, f"{theme}: --color-sidebar")
+                self.assertIsNotNone(hover_dim, f"{theme}: --color-hover-dim")
+                self.assertNotEqual(
+                    sidebar.group(1).strip().lower(),
+                    hover_dim.group(1).strip().lower(),
+                    f"{theme}: --color-hover-dim must differ from --color-sidebar",
+                )
+
+    def test_aurora_theme_reuses_translucent_surface_and_card_safety_rules(self):
+        """Modern glass themes share glassmorphism rules while keeping cards unblurred and menus solid."""
+        css = Path(settings.BASE_DIR, "static", "css", "input.css").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            'html:is(.glass, .aurora, .graphite, .midnight_emerald, .rose_pine, .custom) [class*="bg-[var(--color-surface)]"]',
+            css,
+        )
+        self.assertIn(
+            "html:is(.glass, .aurora, .graphite, .midnight_emerald, .rose_pine, .custom) :is(.media-card, .search-result-card, .search-result-card-square)",
+            css,
+        )
+        self.assertIn(
+            'html:is(.glass, .aurora, .graphite, .midnight_emerald, .rose_pine, .custom) [class*="bg-[var(--color-surface)]"][class~="z-50"]',
+            css,
+        )
+        self.assertIn('html.aurora .brand-wordmark[data-brand-fill="theme_gradient"]', css)
+        self.assertIn(
+            'html:is(.aurora, .graphite, .midnight_emerald, .rose_pine) [class*="bg-[var(--color-sidebar)]"]',
+            css,
+        )
 
     def test_header_toggle_treats_explicit_presets_as_dark(self):
         """A light OS must not make the toggle misread a dark preset as light."""
@@ -295,20 +349,6 @@ class ThemeTokenContractTests(SimpleTestCase):
         self.assertIn("overlay._modalOriginParent.appendChild(overlay)", modal_handler)
         self.assertIn('overlay.style.display = "none"', modal_handler)
         self.assertIn("overlay.remove()", modal_handler)
-
-    def test_home_screen_row_controls_wrap_inside_their_panel(self):
-        template = Path(
-            settings.BASE_DIR, "templates", "users", "home_screen.html"
-        ).read_text(encoding="utf-8")
-        css = Path(settings.BASE_DIR, "static", "css", "input.css").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("home-settings-row-body", template)
-        self.assertIn("home-settings-row-controls", template)
-        self.assertIn(".home-settings-row-body > div {\n    flex-wrap: wrap;", css)
-        self.assertIn("min-height: 2.5rem;", css)
-        self.assertIn(".home-settings-row-controls {\n    display: contents;", css)
-        self.assertIn("max-width: 100%;", css)
 
     def test_episode_picker_truncates_long_titles(self):
         template = Path(

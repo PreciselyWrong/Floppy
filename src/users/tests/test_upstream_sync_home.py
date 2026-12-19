@@ -30,7 +30,7 @@ class UpstreamSyncHomeTests(TestCase):
         )
         response = self.client.get(reverse("home_screen"))
         self.assertEqual(response.status_code, 200)
-        sections = json.loads(response.context["home_screen_sections_json"])
+        sections = response.context["home_screen_props"]["sections"]
         rows = {row["id"]: row for section in sections for row in section["rows"]}
         self.assertEqual(rows[music.pk]["recent_show"], "all")
         self.assertFalse(rows[journal.pk]["filters"]["binge_grouping"])
@@ -55,7 +55,7 @@ class UpstreamSyncHomeTests(TestCase):
         self.user.video_enabled = True
         self.user.save(update_fields=["video_enabled"])
         response = self.client.get(reverse("home_screen"))
-        sections = json.loads(response.context["home_screen_sections_json"])
+        sections = response.context["home_screen_props"]["sections"]
         video = next(
             section for section in sections if section["media_type"] == "video"
         )

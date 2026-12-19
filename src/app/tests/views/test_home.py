@@ -710,7 +710,8 @@ class HomeViewTests(TestCase):
         self.assertIsNotNone(card)
         self.assertEqual(card["title"], "Test TV Show")
         self.assertEqual(card["episode_code"], "S01E03")
-        self.assertIn("/episode/3", card["details_url"])
+        # The card opens the playing episode by its permanent address.
+        self.assertRegex(card["details_url"], r"/floppy/episode/[0-9a-f-]{36}/$")
         self.assertIn(" / ", card["progress_display"])
         self.assertContains(response, "Now Playing")
         self.assertContains(response, "data-active-playback-card")

@@ -163,6 +163,14 @@ EXPECTED = {
         ".test_import_boundary_defers_production_enrichment_and_cleans_up_on_failure",
     ),
     (
+        "integrations/imports/calibreweb.py",
+        "self.enable_provider_enrichment = not settings.TESTING",
+    ): (
+        1,
+        "integrations.tests.imports.test_provider_enrichment_production"
+        ".ProviderEnrichmentSwitchTests.test_production_importers_enrich",
+    ),
+    (
         "integrations/imports/koreader.py",
         "self.enable_provider_enrichment = not settings.TESTING",
     ): (

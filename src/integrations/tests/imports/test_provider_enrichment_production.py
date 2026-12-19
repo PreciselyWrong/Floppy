@@ -11,11 +11,13 @@ from django.test import TestCase, override_settings
 
 from integrations.imports import helpers
 from integrations.imports.audiobookshelf import AudiobookshelfImporter
+from integrations.imports.calibreweb import CalibreWebImporter
 from integrations.imports.kavita import KavitaImporter
 from integrations.imports.koreader import KoreaderClient, KoreaderImporter
 from integrations.imports.storyteller import StorytellerImporter
 from integrations.models import (
     AudiobookshelfAccount,
+    CalibreWebAccount,
     KavitaAccount,
     KoreaderAccount,
     StorytellerAccount,
@@ -42,6 +44,12 @@ class ProviderEnrichmentSwitchTests(TestCase):
             server_url="https://storyteller.example.com",
             auth_token=helpers.encrypt("token"),
         )
+        CalibreWebAccount.objects.create(
+            user=cls.user,
+            base_url="https://cwa.example.com/",
+            username="reader",
+            api_key=helpers.encrypt("secret"),
+        )
         KavitaAccount.objects.create(
             user=cls.user,
             base_url="https://kavita.example.com/",
@@ -51,6 +59,7 @@ class ProviderEnrichmentSwitchTests(TestCase):
     def _importers(self):
         return {
             "audiobookshelf": AudiobookshelfImporter(self.user),
+            "calibreweb": CalibreWebImporter(self.user),
             "koreader": KoreaderImporter(self.user),
             "storyteller": StorytellerImporter(self.user),
             # Kavita and Komga share ReadingServerImporter's switch.

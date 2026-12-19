@@ -20,6 +20,7 @@ from app.models import (
     Sources,
     Status,
 )
+from app.services.floppy_identity import identity_for_item
 
 
 def _start_model_metadata_patches(test_case):
@@ -384,18 +385,13 @@ class HistoryTimelineViewTests(TestCase):
         self.assertContains(response, "Pilot Episode", html=False)
         self.assertContains(response, "Second Episode", html=False)
 
-        # Direct episode links
+        # Direct episode links, by the episode's permanent address
+        identity = identity_for_item(self.ep1_item)
         self.assertContains(
             response,
             reverse(
-                "episode_details",
-                kwargs={
-                    "source": Sources.TMDB.value,
-                    "media_id": "ep-1",
-                    "title": "pilot-episode",
-                    "season_number": 1,
-                    "episode_number": 1,
-                },
+                "floppy_identity_detail",
+                kwargs={"kind": identity.kind, "public_id": identity.pk},
             ),
             html=False,
         )

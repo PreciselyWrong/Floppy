@@ -4435,6 +4435,7 @@ class MediaDetailsViewTests(TestCase):
                     "title": "aggregate-movie",
                 },
             ),
+            follow=True,
         )
 
         self.assertEqual(response.status_code, 200)
@@ -5063,7 +5064,7 @@ class MediaDetailsViewTests(TestCase):
         )
         self.assertContains(
             response,
-            'class="relative inline-flex w-full md:w-auto"',
+            'class="relative inline-flex w-full flex-wrap items-center gap-2 md:w-auto"',
             html=False,
         )
         self.assertContains(response, 'aria-label="More tracking actions"', html=False)
@@ -8293,6 +8294,7 @@ class MediaDetailsViewTests(TestCase):
                     "episode_number": 2,
                 },
             ),
+            follow=True,
         )
 
         self.assertEqual(response.status_code, 200)

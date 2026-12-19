@@ -572,6 +572,17 @@ BULK_WRITE_SITES = {
     ("integrations/import_scope.py", "ImportScopedQuerySet.bulk_update", UNKNOWN): (
         IMPORT_MECHANISM
     ),
+    # The Calibre-Web sync runs as an import task: its dating updates are
+    # published with the rest of the run.
+    ("integrations/imports/calibreweb.py", "CalibreWebImporter._write_book", "Book"): (
+        IMPORTER
+    ),
+    ("integrations/imports/calibreweb.py", "_date_book_by_library_addition", "Book"): (
+        IMPORTER
+    ),
+    ("integrations/imports/calibreweb.py", "_date_book_by_library_addition", UNKNOWN): (
+        IMPORTER
+    ),
     ("integrations/imports/durable.py", "persist.commit", UNKNOWN): IMPORTER,
     (
         "integrations/imports/helpers.py",
