@@ -15,3 +15,7 @@
   .alphabet-rail a:hover { background: var(--color-surface-hover); }
   .alphabet-rail a[aria-current="true"] { color: var(--color-accent); font-weight: 600; }
 }
+@media (min-width: 768px) and (max-width: 1023.98px) {
+  /* The rail clears the phone tab bar, which base.html shows below the lg breakpoint. */
+  .alphabet-rail { bottom: calc(var(--mobile-nav-height) + var(--safe-bottom) + 8px); }
+}

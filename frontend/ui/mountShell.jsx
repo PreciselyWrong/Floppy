@@ -7,7 +7,8 @@ import { rootStyle } from './rootStyle.web';
 
 const THEME_CLASSES = [
   'light', 'dark', 'catppuccin_mocha', 'dracula', 'nord', 'gruvbox',
-  'oled', 'glass', 'plex', 'projector', 'video_store', 'custom',
+  'oled', 'glass', 'graphite', 'aurora', 'midnight_emerald', 'rose_pine',
+  'plex', 'projector', 'video_store', 'custom',
 ];
 
 const canvas = document.createElement('canvas');
@@ -40,7 +41,7 @@ function readPalette() {
     surfaceMuted: color('--color-surface-muted', '#343a40'),
     border: color('--color-border', '#343a40'),
     accent,
-    accentStrong: '#4f46e5',
+    accentStrong: color('--color-accent-strong', '#4f46e5'),
     overlay: 'rgba(0, 0, 0, 0.5)',
     focusStyle: { outlineStyle: 'solid', outlineWidth: 2, outlineColor: accent, outlineOffset: 2 },
   };
@@ -70,6 +71,14 @@ function ShellIsland({ host, props }) {
   const [open, setOpen] = useState(false);
   const [theme, setTheme] = useState(readTheme);
   const searchNode = useRef(host.querySelector('[data-global-search-root]')).current;
+
+  // The phone menu is the bottom tab bar in base.html, which broadcasts the same event
+  // this island listens to, so the drawer state stays in one place.
+  useEffect(() => {
+    const sync = event => setOpen(Boolean(event.detail?.open));
+    window.addEventListener('floppy:mobile-menu', sync);
+    return () => window.removeEventListener('floppy:mobile-menu', sync);
+  }, []);
 
   useEffect(() => {
     const update = () => setTheme(readTheme());
@@ -111,9 +120,7 @@ function ShellIsland({ host, props }) {
   return <React.Fragment>
     <TopBar
       variant={props.variant}
-      menuOpen={open}
-      onToggleMenu={() => setOpen(value => !value)}
-      showMenu={props.showMenu}
+      showMenu={false}
       showSearch={props.showSearch}
       search={props.showSearch ? <SearchSlot node={searchNode} /> : null}
       logo={props.logo?.brand

@@ -13,38 +13,38 @@ lives in the shared alphabetical dropdown. {% endcomment %}
       {% if can_edit and custom_list.is_smart %}
         {% if smart_edit_mode %}
           <a href="{% url 'list_detail' custom_list.public_reference %}"
-             class="h-10 inline-flex flex-1 sm:flex-none items-center justify-center sm:justify-start gap-2 px-4 bg-indigo-600 text-white rounded-l-md hover:bg-indigo-700 transition-colors cursor-pointer border-r border-indigo-500 whitespace-nowrap">
+             class="max-lg:h-11 h-10 inline-flex flex-1 sm:flex-none items-center justify-center sm:justify-start gap-2 px-4 bg-indigo-600 text-white rounded-l-md hover:bg-indigo-700 transition-colors cursor-pointer border-r border-indigo-500 whitespace-nowrap">
             {% include "app/icons/checkmark.svg" with classes="w-4 h-4" %}
             <span class="text-sm">{% translate "Done Editing" %}</span>
           </a>
         {% else %}
           <a href="{% url 'list_detail' custom_list.public_reference %}?edit_smart_rules=1"
-             class="h-10 inline-flex flex-1 sm:flex-none items-center justify-center sm:justify-start gap-2 px-4 bg-indigo-600 text-white rounded-l-md hover:bg-indigo-700 transition-colors cursor-pointer border-r border-indigo-500 whitespace-nowrap">
+             class="max-lg:h-11 h-10 inline-flex flex-1 sm:flex-none items-center justify-center sm:justify-start gap-2 px-4 bg-indigo-600 text-white rounded-l-md hover:bg-indigo-700 transition-colors cursor-pointer border-r border-indigo-500 whitespace-nowrap">
             {% include "app/icons/edit.svg" with classes="w-4 h-4" %}
             <span class="text-sm">{% translate "Edit Smart Rules" %}</span>
           </a>
         {% endif %}
       {% elif can_edit %}
         <a href="{% url 'list_add_item' custom_list.id %}"
-           class="h-10 inline-flex flex-1 sm:flex-none items-center justify-center sm:justify-start gap-2 px-4 bg-indigo-600 text-white rounded-l-md hover:bg-indigo-700 transition-colors cursor-pointer border-r border-indigo-500 whitespace-nowrap">
+           class="max-lg:h-11 h-10 inline-flex flex-1 sm:flex-none items-center justify-center sm:justify-start gap-2 px-4 bg-indigo-600 text-white rounded-l-md hover:bg-indigo-700 transition-colors cursor-pointer border-r border-indigo-500 whitespace-nowrap">
           {% include "app/icons/list-add.svg" with classes="w-4 h-4" %}
           <span class="text-sm">{% translate "Add Item" %}</span>
         </a>
       {% elif recommendation_count > 0 %}
         <a href="{% url 'list_recommendations' custom_list.id %}"
-           class="h-10 inline-flex flex-1 sm:flex-none items-center justify-center sm:justify-start gap-2 px-4 bg-indigo-600 text-white rounded-l-md hover:bg-indigo-700 transition-colors cursor-pointer border-r border-indigo-500 whitespace-nowrap">
+           class="max-lg:h-11 h-10 inline-flex flex-1 sm:flex-none items-center justify-center sm:justify-start gap-2 px-4 bg-indigo-600 text-white rounded-l-md hover:bg-indigo-700 transition-colors cursor-pointer border-r border-indigo-500 whitespace-nowrap">
           {% include "app/icons/bell.svg" with classes="w-4 h-4" %}
           <span class="text-sm">{% translate "View Recommendations" %}</span>
         </a>
       {% else %}
         <a href="{% url 'recommend_item' custom_list.id %}"
-           class="h-10 inline-flex flex-1 sm:flex-none items-center justify-center sm:justify-start gap-2 px-4 bg-indigo-600 text-white rounded-l-md hover:bg-indigo-700 transition-colors cursor-pointer border-r border-indigo-500 whitespace-nowrap">
+           class="max-lg:h-11 h-10 inline-flex flex-1 sm:flex-none items-center justify-center sm:justify-start gap-2 px-4 bg-indigo-600 text-white rounded-l-md hover:bg-indigo-700 transition-colors cursor-pointer border-r border-indigo-500 whitespace-nowrap">
           {% include "app/icons/list-add.svg" with classes="w-4 h-4" %}
           <span class="text-sm">{% translate "Add Recommendation" %}</span>
         </a>
       {% endif %}
       <button @click="open = !open"
-              class="h-10 inline-flex shrink-0 items-center px-3 sm:px-2 bg-indigo-600 text-white rounded-r-md hover:bg-indigo-700 transition-colors cursor-pointer"
+              class="relative touch-target max-lg:h-11 max-lg:min-w-11 max-lg:justify-center h-10 inline-flex shrink-0 items-center px-3 sm:px-2 bg-indigo-600 text-white rounded-r-md hover:bg-indigo-700 transition-colors cursor-pointer"
               aria-label="{% translate "More list actions" %}"
               aria-haspopup="menu"
               :aria-expanded="open.toString()"
@@ -65,7 +65,7 @@ lives in the shared alphabetical dropdown. {% endcomment %}
     {% include "lists/components/bulk_select_button.html" %}
   {% else %}
     <a href="{% url 'list_export_csv' custom_list.public_reference %}"
-       class="h-10 inline-flex items-center gap-2 px-4 bg-indigo-600 text-white rounded-md hover:bg-indigo-700 transition-colors cursor-pointer whitespace-nowrap">
+       class="max-lg:h-11 h-10 inline-flex items-center gap-2 px-4 bg-indigo-600 text-white rounded-md hover:bg-indigo-700 transition-colors cursor-pointer whitespace-nowrap">
       {% include "app/icons/export.svg" with classes="w-4 h-4" %}
       <span class="text-sm">{% translate "Export CSV" %}</span>
     </a>

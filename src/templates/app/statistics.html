@@ -693,6 +693,14 @@
         </div>
       {% endif %}
 
+      {% if user.book_enabled and statistics_react_props.sections.overviews.book %}
+        <div x-show="isMediaTypeVisible('book')">
+          <div data-statistics-sections-root data-section="overview" data-props-id="statistics-overview-book">
+          {{ statistics_react_props.sections.overviews.book|json_script:"statistics-overview-book" }}
+        </div>
+        </div>
+      {% endif %}
+
     </div>
   </div>
 

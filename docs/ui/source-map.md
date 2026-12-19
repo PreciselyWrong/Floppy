@@ -55,7 +55,7 @@ Status: `Partial / coexisting`
 - `src/static/js/safari-rail.js`
 - `src/templates/app/components/sidebar_navigation_items.html`
 - `src/templates/app/components/sidebar_pin_menu.html`
-- `src/templates/base.html`
+- `src/templates/base.html` (also the phone tab bar `data-mobile-bottom-nav`, `main` bottom padding and lifted floating controls)
 - `src/templates/users/components/brand_logo.html` (fork custom branding logo shared by `base.html`, `base_public.html` and the allauth entrance layout)
 - `frontend/ui/GlobalSearch.jsx`, `frontend/ui/mountGlobalSearch.jsx`, `frontend/ui/global-search.css` (header search form inside `base.html`; suggestions stay a server fragment)
 - `frontend/ui/Sidebar.jsx`, `frontend/ui/mountSidebar.jsx`, `frontend/ui/sidebar.css`, `frontend/ui/dropdownMetrics.js`, `src/app/sidebar_model.py` (signed-in sidebar inside `base.html` and Expo; Explore overlays the media-type rows at its content height, capped to the sidebar viewport, scrolls its options when needed and closes when the last option is pinned; native adapter supplies 44-point rows, a 25-point top inset on iOS side-rail layouts, margins accounting for each safe-area inset, and hides Appearance; the onboarding banner stays a server slot)
@@ -97,7 +97,7 @@ build artifacts. The Python composition tag is documented in the register.
 ## FORM-CONTROLS
 
 - `frontend/ui/Modal.jsx`, `frontend/ui/Modal.native.jsx`, `frontend/ui/Modal.web.jsx` (shared modal boundary and header close controls; Duo canvas host and topmost rail dismissal; existing dialog consumers retain their mapped surface ownership)
-- `frontend/ui/DropdownMenu.jsx` (`FORM-CONTROLS` shared anchored presentation, consumed by Sidebar and the opt-in SelectField popover; web and Android runtime regression unverified)
+- `frontend/ui/DropdownMenu.jsx` (`FORM-CONTROLS` shared anchored presentation, consumed by Sidebar and the opt-in SelectField popover; opaque `menuSurface` over translucent theme surfaces; web and Android runtime regression unverified)
 - The web mount root in `frontend/settings/` gives `DropdownMenu` the web's safe area from the `--safe-*` variables, so menus stay out of the iPhone Duo rail (see `docs/architecture/device-poses.md`).
 - `frontend/ui/Title.jsx` (`FORM-CONTROLS` shared title for sheets, dialogs, form bars and pages: 16, 18, 20 and 24 pt at 600, and 24 and 28 pt at 700; consumers: `AdaptivePresentationSheet`, `Screen`, `BarcodeScannerModal`, `ListDetailScreen`, `MusicParts`, `controls/Dialog`, `SelectField`, `MediaCardFormControls`, `HistoryFeed`, `PeopleToolbar`, `BulkActions`, `TagManagement`, `TrackForm`, `SmartRules`, `StatisticsSections`, `ListHeader`, `ListRecommendationsView`, `DeviceConnect`; universal react-native, web and native; `DeviceApproval`, hero and detail headings and Home row titles keep their own)
 - `expo/app/components/AdaptivePresentationSheet.jsx`, `expo/app/components/SheetCloseButton.jsx`, `expo/app/components/SheetCloseButton.ios.jsx`, `expo/app/components/SheetHost.jsx`, `expo/app/components/SheetHost.ios.jsx`, `expo/app/components/useSheetInsets.js`, `expo/app/components/useSheetInsets.ios.js` (Expo UI sheet adapter and platform close controls; iOS applies a reduced horizontal safe-area inset to content while the close control can occupy the Duo rail; Detail actions consume it, while other modal surfaces remain on `Modal` until individually migrated). The preview rendered on a physical Duo; browser and Android rendering remain unverified.
@@ -204,6 +204,7 @@ Status: `Legacy`
 - `src/static/js/serviceworker.js`
 
 Page consumers load `copy-item.js` from their own `js` block. On `src/templates/users/access_tokens.html` it is only the fallback: the account-token and one-time app-token controls mount shared `CopyField` (inline variant) via `frontend/ui/mountCopyField.jsx` (`credential: true`, label-only props, server input moved into `valueSlot`). `copy-item.js` copies through one delegated document listener, so restored fallback clones and boosted swaps work. Status: Partial / coexisting. Both inline hosts pass translated recovery text to the shared field, which disables copy while a write is pending and announces success in a polite live region. The credential migration passed Chromium browser tests (`src/users/tests/test_access_copy_browser.py`) and before/after screenshot comparisons at 1280px and 390px. The translation and inline accessibility follow-up has no new browser runtime evidence. iOS runtime is unverified. Android runtime is unverified. Native Access copies through `AccessSettingsSlot`; the inline credential adapter is web-only.
+- `src/static/js/nav-prefetch.js` (fork: warms the next page on hover or touch of a navigation link)
 
 ## ERRORS-DOCS
 
@@ -266,7 +267,7 @@ PeopleScreen now consumes canonical credit card models with an opt-in hover meta
 
 - `src/templates/app/components/card_lines.html`
 - `src/templates/app/components/media_card.html` (shell: wrapper classes, props script and first-paint poster and title; React replaces it on mount)
-- `frontend/ui/MediaCard.jsx`, `frontend/ui/MediaCard.web.jsx`, `frontend/ui/mediaCardBehavior.js`, `frontend/ui/statusChipIcons.js`, `frontend/ui/mountMediaCard.jsx`, `frontend/ui/media-card.css`, `frontend/ui/CardScrim.jsx`, `frontend/ui/CardScrim.native.jsx`, `frontend/ui/CardScrim.web.jsx`, `src/app/media_card_model.py`, `src/app/card_surfaces.py` (React Native primitives on native surfaces; native poster action reveal follows server `actions.clickable`; native scrim uses an SVG gradient; the browser adapter retains DOM links, htmx integration and web-only slots; compact Up Next cards use the localized short label) Home resume cards (`resume_navigation`) set `posterHref` and `titleHref` in the model and a linked `part.href` on the subtitle label, so the poster and episode label open the next episode and the title opens the series; without the flag only `href` is used.
+- `frontend/ui/MediaCard.jsx`, `frontend/ui/MediaCard.web.jsx`, `frontend/ui/mediaCardBehavior.js`, `frontend/ui/statusChipIcons.js`, `frontend/ui/mountMediaCard.jsx`, `frontend/ui/media-card.css`, `frontend/ui/CardScrim.jsx`, `frontend/ui/CardScrim.native.jsx`, `frontend/ui/CardScrim.web.jsx`, `src/app/media_card_model.py`, `src/app/card_surfaces.py` (React Native primitives on native surfaces; native poster action reveal follows server `actions.clickable`; native scrim uses an SVG gradient; the browser adapter retains DOM links, htmx integration and web-only slots; compact Up Next cards use the localized short label) Home resume cards (`resume_navigation`) set `posterHref` and `titleHref` in the model and a linked `part.href` on the subtitle label, so the poster and episode label open the next episode and the title opens the series; without the flag only `href` is used. Related series cards draw the `series-position` chip top-right above the title band.
 - `src/templates/app/components/media_card_list.html`
 - `src/templates/app/components/media_card_status_chip.html` (out-of-band save fragment only; no card renders it)
 
@@ -673,6 +674,7 @@ Status: `Partial / coexisting` — Expo uses the shared detail composition; the 
 - `frontend/ui/DetailPage.jsx` (action bar, score row with named Tomatometer and Popcornmeter cards, collection, notes, related grid, issue and episode cards; mounted by `expo/app/surfaces/DetailFeatures.jsx`)
 - `frontend/ui/DetailEpisode.jsx` (episode title line and picker; mounted by `expo/app/surfaces/DetailFeatures.jsx`)
 - 2026-11-23 native Track sheet progress cap: `expo/app/surfaces/mediaCardTransport.js` (`progressMax`).
+- `src/templates/app/components/detail_status_menu.html`, `src/static/js/detailStatusMenu.js` (fork: one-tap status menu on the detail page)
 
 ## CHILDREN
 
@@ -913,6 +915,7 @@ Status: `Partial / coexisting`. Web mounts `TvProviderSwitch` over the server fo
 - `src/templates/app/episode_ordering.html`
 - `src/templates/app/floppy_identity_records.html` (archived permanent address and ambiguous source bookmark)
 - `src/templates/app/tv_provider_switch.html`
+- `src/templates/integrations/match_reference_fix.html` (fork: match an unmatched source reference to a catalog item)
 
 ## DETAIL-RELATED
 
@@ -948,7 +951,7 @@ Status: `Legacy`
 
 The shared `StatisticsToolbar` renders a busy indicator from adapter-supplied refresh state. `date-range.js` polls the web status while work is pending, and Expo's Statistics screen polls the scoped refresh-status endpoint; the iOS system rail renders the same state in a toolbar view. Server fallbacks remain until their existing retirement conditions. Chromium and Android Expo Go verified the indicator; iOS runtime verification remains pending.
 
-- `StatisticsMediaTypeOverview` is shared by web overview islands and the native Statistics screen; its stacked list panels constrain their width and truncate long titles. Server overview fragments remain fallbacks. Browser phone and desktop layouts and an iOS Expo Go preview were inspected; Android capture did not respond.
+- `StatisticsMediaTypeOverview` is shared by web overview islands and the native Statistics screen; its stacked list panels constrain their width and truncate long titles. Server overview fragments remain fallbacks. The Books overview takes its reading insights as facts, panels and a note from the server model. Browser phone and desktop layouts and an iOS Expo Go preview were inspected; Android capture did not respond.
 - `frontend/ui/InsightFrame.jsx`, `frontend/ui/InsightFrame.native.jsx` and `frontend/ui/InsightFrame.web.jsx` frame a summary card that opens a sheet; only the web file draws the hover outline.
 - `frontend/ui/StatisticsInsights.jsx` (summary card detail sheets, each section a `CollectionSummaryCard` from `CollectionCopies.jsx`; consumer: `StatisticsSummary.jsx` on the web summary island and Expo `StatisticsView`), `frontend/ui/statisticsInsights.mjs` (their view models), `frontend/ui/statisticsSummaryMerge.mjs` (media-type selection for the summary). Server data: `src/app/statistics_insights.py`. Overview islands now serve video games only.
 
@@ -1104,7 +1107,7 @@ Native custom opacity and runtime radius tokens are consumed by settings palette
 Status: `Partial / coexisting`
 
 - `src/templates/users/appearance.html`
-`frontend/settings/AppearanceEditor.jsx`, `frontend/pages/SettingsAppearanceView.jsx`, `expo/app/surfaces/AppearanceSettingsSlot.jsx`: opt-in docked save adapter and single page heading. Browser compared; full-size swatches and footer; Light saved and System default restored with web confirmation; custom effects/scrolled editor still partial. Django editor remains until parity; iOS/Android not verified, Primitives.
+`frontend/settings/AppearanceEditor.jsx`, `frontend/pages/SettingsAppearanceView.jsx`, `expo/app/surfaces/AppearanceSettingsSlot.jsx`, `frontend/ui/mountDetailTrackSplit.jsx`, `frontend/ui/Sidebar.jsx`, `frontend/ui/mountSidebar.jsx`, `frontend/ui/GlobalSearch.web.jsx`: opt-in docked save adapter, modern dark preset swatches (`graphite`, `aurora`, `midnight_emerald`, `rose_pine`), theme-driven `--color-accent-strong`, sidebar active pill & search pill tokens, and single page heading. Browser compared; full-size swatches and footer; Light saved and System default restored with web confirmation; custom effects/scrolled editor still partial. Django editor remains until parity; iOS/Android not verified, Primitives.
 
 ## SET-CARDS
 
@@ -1620,7 +1623,7 @@ Track dialog layout restore: `TrackForm.jsx`, `TrackFormTabs.jsx`, `SelectField.
 - `frontend/ui/ProgressDetailTheme.web.jsx`
 - `frontend/ui/ProgressDialog.jsx`
 - `frontend/ui/ProgressShowCard.jsx`
-- `frontend/ui/Rail.jsx` (shared horizontal rail; Statistics uses zero end padding to align two cards with its content edges)
+- `frontend/ui/Rail.jsx` (shared horizontal rail; a `titleDetail` wraps through `RailTitle` `wrap`; Statistics uses zero end padding to align two cards with its content edges)
 - `frontend/ui/Rail.web.jsx` (also warms posters ahead of the scroll once the screen's own have loaded)
 - `frontend/ui/RatingChip.jsx`
 - `frontend/ui/NumberPickerRow.jsx`
@@ -1745,6 +1748,7 @@ Track dialog layout restore: `TrackForm.jsx`, `TrackFormTabs.jsx`, `SelectField.
 - `frontend/ui/mountStremioConfig.jsx`
 - `frontend/ui/mountTags.jsx`
 - `frontend/ui/mountTrackForm.jsx`
+- `frontend/ui/trackPopupState.web.js`
 - `frontend/ui/people-parity.css`
 - `frontend/ui/serviceWorkerStatus.native.js`
 - `frontend/ui/serviceWorkerStatus.web.js`

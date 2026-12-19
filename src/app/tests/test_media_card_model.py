@@ -127,6 +127,32 @@ class MediaCardModelTest(TestCase):
             self.assertEqual(lines[0]["parts"][0]["text"], "S01 E14")
             self.assertEqual(lines[0]["dormant"], expected, (use_lines, profile))
 
+    def test_related_series_book_shows_its_position_on_the_cover(self):
+        """A related series book badges its number; the badge keeps Floppy's number format."""
+        for position, text in ((3, "#3"), (2.5, "#2.5"), (3.0, "#3"), (10.0, "#10"), (2.25, "#2.25")):
+            with self.subTest(position=position):
+                book = {
+                    "media_id": "series-book",
+                    "source": Sources.HARDCOVER.value,
+                    "media_type": MediaTypes.BOOK.value,
+                    "title": "Series Book",
+                    "series_position": position,
+                }
+                model = card_model(card_context({"user": self.user}, "related", {"item": book, "title": "Series Book"}))
+                chips = [chip for chip in model["cornerChips"] if chip["kind"] == "series-position"]
+                self.assertEqual([chip["text"] for chip in chips], [text])
+                self.assertEqual(chips[0]["title"], f"Book {text[1:]} in series")
+                self.assertEqual(chips[0]["position"], "top-right")
+
+    def test_series_badge_needs_a_position_and_the_related_surface(self):
+        """No position means no badge, and library cards keep their own corner chips."""
+        book = {"media_id": "series-book", "source": Sources.HARDCOVER.value, "media_type": MediaTypes.BOOK.value, "title": "Series Book"}
+        no_position = card_model(card_context({"user": self.user}, "related", {"item": book, "title": "Series Book"}))
+        self.assertFalse([chip for chip in no_position["cornerChips"] if chip["kind"] == "series-position"])
+        with_position = {**book, "series_position": 2}
+        library = card_model(card_context({"user": self.user}, "library", {"item": with_position, "media": self.movie}))
+        self.assertFalse([chip for chip in library["cornerChips"] if chip["kind"] == "series-position"])
+
     def test_discover_actions(self):
         """Discover cards plan or hide a candidate with a POST that targets its row."""
         ctx = card_context(

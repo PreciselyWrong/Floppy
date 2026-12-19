@@ -16,10 +16,9 @@ COMMITTED_CSS = APP_ROOT / "static" / "css" / "main.css"
 
 
 class ShellAccessibilityTests(SimpleTestCase):
-    def test_mobile_nav_toggle_is_named_and_reports_its_state(self):
+    def test_mobile_menu_tab_reports_its_state_and_controls_the_drawer(self):
         source = BASE_TEMPLATE.read_text()
-        self.assertIn("aria-label=\"{% translate 'Toggle navigation menu' %}\"", source)
-        self.assertIn(':aria-expanded="isMobileMenuOpen"', source)
+        self.assertIn(':aria-expanded="isMobileMenuOpen.toString()"', source)
         # The state it reports must control the element it names.
         self.assertIn('aria-controls="sidebar-nav"', source)
         self.assertIn('id="sidebar-nav"', source)
@@ -34,8 +33,8 @@ class ShellAccessibilityTests(SimpleTestCase):
         source = BASE_TEMPLATE.read_text()
         self.assertEqual(
             source.count("focus:ring-(--color-accent)"),
-            5,
-            "hamburger + search submit + barcode scan + the two search field "
+            4,
+            "search submit + barcode scan + the two search field "
             "segments must all keep a visible focus ring",
         )
         self.assertNotIn("focus:ring-[var(--color-accent)]", source)

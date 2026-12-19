@@ -18,6 +18,7 @@ from integrations.imports import (
     anilist,
     audiobookshelf,
     bookorbit,
+    calibreweb,
     clz,
     goodreads,
     gpodder,
@@ -109,6 +110,7 @@ DAY_SCOPED_IMPORTERS = (
     mangabaka.importer,
     komga.importer,
     bookorbit.importer,
+    calibreweb.importer,
     kavita.importer,
     storyteller.importer,
     koreader.importer,
@@ -1220,6 +1222,24 @@ def import_bookorbit(user_id, mode="new"):
 def import_bookorbit_recurring(user_id):
     """Recurring import task for BookOrbit."""
     return import_media(bookorbit.importer, None, user_id, "new")
+
+
+@shared_task(name="Import from Calibre-Web")
+def import_calibreweb(user_id, mode="new"):
+    """Celery task for importing books, statuses, and ratings from Calibre-Web."""
+    return import_media(calibreweb.importer, None, user_id, mode)
+
+
+@shared_task(name="Import from Calibre-Web (Recurring)")
+def import_calibreweb_recurring(user_id):
+    """Recurring import task for Calibre-Web."""
+    return import_media(calibreweb.importer, None, user_id, "new")
+
+
+@shared_task(name="Sync book to Calibre-Web")
+def sync_calibreweb_book(book_id, clear_score=False):
+    """Push a Floppy Book's status and rating back to Calibre-Web."""
+    return calibreweb.push_book_to_calibreweb(book_id, clear_score=clear_score)
 
 
 @shared_task(name="Import from Komga")

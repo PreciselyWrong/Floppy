@@ -2,6 +2,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.template.loader import render_to_string
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -9,6 +10,8 @@ from django.utils import timezone
 from app.detail_availability import build_detail_availability
 from app.models import CollectionEntry, Item, MediaTypes, Sources
 from integrations.models import (
+    CalibreWebAccount,
+    CalibreWebBookLink,
     CollectionSourceState,
     PlexAccount,
     PlexLibraryItem,
@@ -378,6 +381,120 @@ class DetailAvailabilityTests(TestCase):
             sonarr["instances"][0]["seasons"],
             [{"season_number": 3, "available_episodes": 1}],
         )
+
+    def test_plex_is_never_offered_for_media_types_plex_cannot_hold(self):
+        PlexAccount.objects.create(
+            user=self.user,
+            plex_token="encrypted-secret",
+            plex_username="nico",
+            machine_identifier="machine-1",
+        )
+        for media_type in (
+            MediaTypes.BOOK,
+            MediaTypes.MANGA,
+            MediaTypes.COMIC,
+            MediaTypes.GAME,
+        ):
+            with self.subTest(media_type=media_type.value):
+                item = Item.objects.create(
+                    media_id=f"not-plex-{media_type.value}",
+                    source=Sources.MANUAL.value,
+                    media_type=media_type.value,
+                    title="Not on Plex",
+                )
+                CollectionEntry.objects.create(
+                    user=self.user,
+                    item=item,
+                    plex_rating_key="1234",
+                )
+
+                self.assertEqual(self.build(item=item)["services"], [])
+
+    def test_calibreweb_offers_the_linked_book_on_the_connected_server(self):
+        book = Item.objects.create(
+            media_id="hc-238",
+            source=Sources.HARDCOVER.value,
+            media_type=MediaTypes.BOOK.value,
+            title="Dune",
+        )
+        CalibreWebAccount.objects.create(
+            user=self.user,
+            base_url="https://cwa.local/",
+            username="nico",
+            api_key="encrypted-key",
+        )
+        CalibreWebBookLink.objects.create(
+            user=self.user,
+            calibreweb_book_id="https://cwa.local/::42",
+            remote_book_id=42,
+            item=book,
+        )
+
+        services = self.build(item=book)["services"]
+
+        self.assertEqual(
+            services,
+            [
+                {
+                    "key": "calibreweb",
+                    "label": "Calibre-Web",
+                    "status": "available",
+                    "action_label": "Open in Calibre-Web",
+                    "url": "https://cwa.local/book/42",
+                },
+            ],
+        )
+
+    def test_calibreweb_entry_renders_without_a_library_index_warning(self):
+        book = Item.objects.create(
+            media_id="hc-240",
+            source=Sources.HARDCOVER.value,
+            media_type=MediaTypes.BOOK.value,
+            title="Dune Messiah",
+        )
+        CalibreWebAccount.objects.create(
+            user=self.user,
+            base_url="https://cwa.local",
+            username="nico",
+            api_key="encrypted-key",
+        )
+        CalibreWebBookLink.objects.create(
+            user=self.user,
+            calibreweb_book_id="https://cwa.local::8",
+            remote_book_id=8,
+            item=book,
+        )
+
+        html = render_to_string(
+            "app/components/detail_availability.html",
+            {"detail_availability": self.build(item=book)},
+        )
+
+        self.assertIn('href="https://cwa.local/book/8"', html)
+        self.assertIn("Open in Calibre-Web", html)
+        self.assertNotIn("Library index", html)
+
+    def test_calibreweb_refuses_a_non_http_server_url(self):
+        book = Item.objects.create(
+            media_id="hc-239",
+            source=Sources.HARDCOVER.value,
+            media_type=MediaTypes.BOOK.value,
+            title="Dune Messiah",
+        )
+        CalibreWebAccount.objects.create(
+            user=self.user,
+            base_url="javascript:alert(1)",
+            username="nico",
+            api_key="encrypted-key",
+        )
+        CalibreWebBookLink.objects.create(
+            user=self.user,
+            calibreweb_book_id="javascript:alert(1)::7",
+            remote_book_id=7,
+            item=book,
+        )
+
+        self.assertEqual(self.build(item=book)["services"], [])
 
     def test_disabled_section_and_provider_are_omitted(self):
         RadarrInstance.objects.create(

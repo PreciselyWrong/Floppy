@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from datetime import timedelta
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from django.conf import settings
 from django.db.models import Q
@@ -10,6 +10,8 @@ from django.utils import timezone
 
 from app.models import CollectionEntry, MediaTypes, Sources
 from integrations.models import (
+    CalibreWebAccount,
+    CalibreWebBookLink,
     CollectionSourceState,
     PlexAccount,
     PlexLibraryItem,
@@ -225,6 +227,29 @@ def _plex_availability(user, item, media_type: str, title: str) -> dict | None:
     }
 
 
+def _calibreweb_availability(user, item) -> dict | None:
+    account = CalibreWebAccount.objects.filter(user=user).first()
+    if account is None:
+        return None
+    link = (
+        CalibreWebBookLink.objects.filter(user=user, item=item)
+        .order_by("-linked_at", "-id")
+        .first()
+    )
+    if link is None:
+        return None
+    parts = urlsplit(account.base_url)
+    if parts.scheme not in {"http", "https"} or not parts.netloc:
+        return None
+    return {
+        "key": "calibreweb",
+        "label": "Calibre-Web",
+        "status": "available",
+        "action_label": "Open in Calibre-Web",
+        "url": f"{account.base_url.rstrip('/')}/book/{link.remote_book_id}",
+    }
+
+
 def _radarr_availability(user, item) -> dict | None:
     instances = list(RadarrInstance.objects.filter(user=user).order_by("created_at", "id"))
     if not instances:
@@ -329,10 +354,14 @@ def build_detail_availability(*, user, item, media_type: str, title: str) -> dic
         return None
 
     services = []
-    if user.detail_availability_plex_enabled:
+    if user.detail_availability_plex_enabled and _plex_index_media_type(media_type):
         plex = _plex_availability(user, item, media_type, title)
         if plex:
             services.append(plex)
+
+    calibreweb = _calibreweb_availability(user, item)
+    if calibreweb:
+        services.append(calibreweb)
 
     if (
         user.detail_availability_radarr_enabled

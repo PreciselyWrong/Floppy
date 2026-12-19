@@ -50,6 +50,9 @@ const DEFAULT_PALETTE = {
 
 const DEFAULT_LABELS = {
   spent: "You've spent",
+  read: "You've read",
+  across: 'across',
+  perDay: 'per day',
   hours: 'hours',
   with: 'with',
   titles: 'titles',
@@ -166,6 +169,8 @@ export function StatisticsHero({ model, labels, palette }) {
   const totalHours = numberValue(summary.totalHours);
   const total = numberValue(summary.total);
   const totalDays = numberValue(summary.totalDays);
+  // Books track pages, not time, so the headline counts pages read.
+  const inUnits = Boolean(summary.unitLabel) && !numberValue(summary.totalMinutes);
   const { width } = useWindowDimensions();
   const desktop = width >= 1024;
   const desktopContentWidth = Math.max(560, width - 320);
@@ -183,14 +188,16 @@ export function StatisticsHero({ model, labels, palette }) {
       lineHeight: titleSize * 1.1,
       color: colors.text,
     }]}>
-      {copy.spent} <Text style={{ color: colors.link }}>{formatNumber(totalHours)}</Text> {copy.hours}
+      {inUnits ? copy.read : copy.spent}{' '}
+      <Text style={{ color: colors.link }}>{formatNumber(inUnits ? summary.unitTotal : totalHours)}</Text>{' '}
+      {inUnits ? summary.unitLabel : copy.hours}
     </Text>
     <Text testID="stats-hero-count" numberOfLines={desktop ? 1 : undefined} style={[styles.heroLine, {
       fontSize: titleSize,
       lineHeight: titleSize * 1.1,
       color: colors.text,
     }]}>
-      {copy.with} <Text style={{ color: colors.link }}>{formatNumber(total)}</Text> {typeLabel}.
+      {inUnits ? copy.across : copy.with} <Text style={{ color: colors.link }}>{formatNumber(total)}</Text> {typeLabel}.
     </Text>
     {showComparison ? <View testID="stats-hero-comparison" style={[styles.heroCaptionRow, styles.heroCaptionCompact]}>
       <View style={[styles.heroSpark, styles.compactSpark, { backgroundColor: colors.surface }]}>
@@ -217,8 +224,13 @@ export function StatisticsHero({ model, labels, palette }) {
         <Text style={[styles.heroSparkText, { color: colors.link }]}>{'\u2726'}</Text>
       </View>
       <Text style={[styles.heroCaption, !desktop && styles.compactCaption, { color: colors.textMuted }]}>
-        {copy.daysOf} <Text style={{ color: colors.textSecondary }}>{formatNumber(totalDays)}</Text> {copy.days}{' '}
-        {summary.typeFlavor || copy.titles}{copy.keepExploring}
+        {inUnits ? <>
+          <Text style={{ color: colors.textSecondary }}>{formatNumber(Math.round(numberValue(summary.unitPerDay)))}</Text>{' '}
+          {summary.unitLabel} {copy.perDay}.
+        </> : <>
+          {copy.daysOf} <Text style={{ color: colors.textSecondary }}>{formatNumber(totalDays)}</Text> {copy.days}{' '}
+          {summary.typeFlavor || copy.titles}{copy.keepExploring}
+        </>}
       </Text>
     </View>}
   </View>;
@@ -314,9 +326,12 @@ export function StatisticsSummaryCards({ model, labels, palette, renderSheet }) 
 
   const hasTotal = numberValue(summary.total) > 0;
   const dailyHours = model.rangeDays > 0 ? numberValue(summary.totalMinutes) / (60 * model.rangeDays) : null;
-  const averageDaily = dailyHours !== null
-    ? dailyHours.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: dailyHours < 1 ? 2 : 1 })
-    : null;
+  const inUnits = Boolean(summary.unitLabel) && !numberValue(summary.totalMinutes);
+  const averageDaily = inUnits
+    ? `${formatNumber(Math.round(numberValue(summary.unitPerDay)))} ${summary.unitLabel}`
+    : dailyHours !== null
+      ? `${dailyHours.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: dailyHours < 1 ? 2 : 1 })} ${copy.hoursShort}`
+      : null;
   const completion = hasTotal
     ? (numberValue(summary.completed) / numberValue(summary.total)).toLocaleString(undefined, {
       style: 'percent', maximumFractionDigits: 0,
@@ -332,7 +347,7 @@ export function StatisticsSummaryCards({ model, labels, palette, renderSheet }) 
 
   const cards = [
     <SummaryCard key="daily" icon="clock" color={colors.link} iconBackground="rgba(99, 102, 241, 0.28)" label={copy.averageDaily}
-      value={averageDaily === null ? copy.notAvailable : `${averageDaily} ${copy.hoursShort}`}
+      value={averageDaily === null ? copy.notAvailable : averageDaily}
       textWidth={textWidth} palette={colors} layout={layout}
       onPress={numberValue(summary.totalMinutes) > 0 ? openInsight('activity') : undefined} />,
     <SummaryCard key="rating" icon="star" color={colors.ratingStar}
@@ -350,7 +365,7 @@ export function StatisticsSummaryCards({ model, labels, palette, renderSheet }) 
       value={streakValue} textWidth={textWidth} palette={colors} layout={layout} />,
   ];
   const headlines = insight && {
-    activity: [`${averageDaily ?? copy.notAvailable} ${copy.hoursShort}`, 'Average per day, including days with nothing tracked.'],
+    activity: [averageDaily ?? copy.notAvailable, 'Average per day, including days with nothing tracked.'],
     rating: [`${ratingValue} / ${scaleMax}`, 'Average of every rated title.'],
     status: [completion, `${formatNumber(summary.completed)} of ${formatNumber(summary.total)} titles completed.`],
   }[insight];

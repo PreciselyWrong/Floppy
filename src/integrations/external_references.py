@@ -45,6 +45,87 @@ def allowlisted_metadata(metadata):
     }
 
 
+def plex_reference_metadata(metadata, *, show=False):
+    """Normalize a raw Plex metadata dict into allowlisted reference fields."""
+    if not isinstance(metadata, dict):
+        return {}
+    is_episode = metadata.get("type") == "episode"
+    series_title = metadata.get("series_title") or metadata.get("grandparentTitle")
+    raw_title = metadata.get("title")
+    title = series_title or raw_title if (show and is_episode) else raw_title
+    season_number = (
+        metadata.get("season_number")
+        if metadata.get("season_number") is not None
+        else metadata.get("parentIndex")
+    )
+    episode_number = (
+        metadata.get("episode_number")
+        if metadata.get("episode_number") is not None
+        else metadata.get("index")
+    )
+    rating_key = (
+        metadata.get("grandparentRatingKey") or metadata.get("rating_key")
+        if show and is_episode
+        else metadata.get("rating_key") or metadata.get("ratingKey") or metadata.get("ratingkey")
+    )
+    guid = (
+        metadata.get("grandparentGuid") or metadata.get("guid")
+        if show and is_episode
+        else metadata.get("guid")
+    )
+    year = metadata.get("year")
+    if show and is_episode and metadata.get("parentYear") is not None and year is None:
+        year = metadata.get("parentYear")
+    normalized = {
+        "title": title,
+        "year": year,
+        "series_title": series_title,
+        "season_number": season_number,
+        "episode_number": episode_number,
+        "rating_key": str(rating_key) if rating_key not in (None, "") else None,
+        "guid": guid if isinstance(guid, str) else None,
+    }
+    return allowlisted_metadata(
+        {key: value for key, value in normalized.items() if value not in (None, "")},
+    )
+
+
+def reference_display_label(reference):
+    """Return a concise, human-readable label for a review queue reference."""
+    metadata = reference.metadata or {}
+    title = str(metadata.get("title") or "").strip()
+    series_title = str(metadata.get("series_title") or "").strip()
+    year = metadata.get("year")
+    season_number = metadata.get("season_number")
+    episode_number = metadata.get("episode_number")
+
+    episode_code = ""
+    if season_number not in (None, "") and episode_number not in (None, ""):
+        try:
+            episode_code = f"S{int(season_number):02d}E{int(episode_number):02d}"
+        except (TypeError, ValueError):
+            episode_code = ""
+
+    if reference.media_type == MediaTypes.EPISODE.value:
+        parts = []
+        if series_title:
+            parts.append(series_title)
+        if episode_code:
+            parts.append(episode_code)
+        if title and title != series_title:
+            parts.append(title)
+        if parts:
+            return " · ".join(parts)
+        return reference.external_identity
+
+    primary = series_title if (reference.media_type == MediaTypes.TV.value and series_title) else title
+    if not primary:
+        return reference.external_identity
+    if year not in (None, ""):
+        return f"{primary} ({year})"
+    return primary
+
+
 def plex_source_account(account=None, *, machine_identifier=None, payload=None):
     """Return the stable Plex server/account scope for one observation."""
     payload = payload or {}
@@ -243,6 +324,12 @@ def reference_target(reference, *, source=None):
     ):
         return None
     if target.media_type == reference.media_type:
+        return target
+    # Legacy references saved an episode address against the whole show.
+    if (
+        reference.media_type == MediaTypes.EPISODE.value
+        and target.media_type == MediaTypes.TV.value
+    ):
         return target
     if target.media_type == MediaTypes.ANIME.value and (
         identity := identity_for_item(target)

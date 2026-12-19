@@ -42,6 +42,11 @@ urlpatterns = [
         name="match_fix",
     ),
     path(
+        "matches/reference/<int:reference_id>/",
+        views.match_reference_fix,
+        name="match_reference_fix",
+    ),
+    path(
         "matches/<int:reference_id>/<str:status>/",
         views.match_reference_status,
         name="match_reference_status",
@@ -233,6 +238,21 @@ urlpatterns = [
         "import/bookorbit",
         views.import_bookorbit,
         name="import_bookorbit",
+    ),
+    path(
+        "import/calibreweb/connect",
+        views.calibreweb_connect,
+        name="calibreweb_connect",
+    ),
+    path(
+        "import/calibreweb/disconnect",
+        views.calibreweb_disconnect,
+        name="calibreweb_disconnect",
+    ),
+    path(
+        "import/calibreweb",
+        views.import_calibreweb,
+        name="import_calibreweb",
     ),
     path(
         "import/komga/connect",

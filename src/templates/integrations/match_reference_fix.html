@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% load ui_tags %}
+{% load i18n %}
+
+{% block title %}
+  {% translate "Fix match" %} - {{ reference.display_label }}
+{% endblock title %}
+
+{% block content %}
+  <div class="mx-auto max-w-5xl space-y-6">
+    <header>
+      <a href="{% url 'provider_activity' %}"
+         class="inline-flex items-center gap-1 text-sm text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors mb-3">
+        {% include "app/icons/chevron-left.svg" with classes="w-4 h-4" %}
+        {% translate "Activity" %}
+      </a>
+      <h1 class="text-3xl font-bold mb-2">{% translate "Fix match" %}</h1>
+      <p class="text-[var(--color-text-muted)]">
+        {% blocktranslate trimmed with label=reference.display_label integration=reference.integration %}
+          Choose the correct title for “{{ label }}” ({{ integration }}). Future imports and webhooks for this source identity will match it automatically.
+        {% endblocktranslate %}
+      </p>
+    </header>
+
+    <section class="space-y-4">
+      <form method="get" class="flex flex-wrap gap-2">
+        <input name="q"
+               value="{{ query }}"
+               placeholder="{% translate "Search titles" %}"
+               class="h-10 min-w-0 flex-1 rounded-md border border-[var(--color-surface-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text)]">
+        {% button _("Search") "primary" "base" submit=True %}
+      </form>
+
+      {% if searched %}
+        <div class="space-y-2">
+          {% for candidate in candidates %}
+            <form method="post"
+                  class="flex items-center justify-between gap-4 rounded-lg bg-[var(--color-surface-strong)] px-4 py-3">
+              {% csrf_token %}
+              <input type="hidden"
+                     name="destination_media_id"
+                     value="{{ candidate.media_id }}">
+              <span class="min-w-0 truncate">{{ candidate.title }}
+                {% if candidate.result.year %}
+                  <span class="text-[var(--color-text-muted)]">({{ candidate.result.year }})</span>
+                {% endif %}
+              </span>
+              <button type="submit"
+                      class="shrink-0 inline-flex items-center rounded-md border border-[var(--color-surface-border)] bg-[var(--color-surface)] px-4 py-2 text-sm text-[var(--color-text)] shadow-sm transition-colors hover:bg-[var(--color-surface-muted)] cursor-pointer">
+                {% translate "Save match" %}
+              </button>
+            </form>
+          {% empty %}
+            <p class="text-sm text-[var(--color-text-muted)]">
+              {% blocktranslate with provider=provider_label %}No {{ provider }} results found.{% endblocktranslate %}
+            </p>
+          {% endfor %}
+        </div>
+      {% endif %}
+    </section>
+  </div>
+{% endblock content %}

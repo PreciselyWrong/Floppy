@@ -36,6 +36,7 @@ from app import (
 from app import entry_sources as entry_sources_module
 from app.models import Item, MediaTypes, Sources, Status
 from app.providers import tmdb
+from app.quick_status import QUICK_STATUS_OPTIONS, quick_status_identity
 from app.services import metadata_resolution
 from app.stats_music import COUNTRY_NAME_MAP
 from users.branding import brand_logo_model
@@ -820,6 +821,40 @@ def media_status_readable(media_status):
         # user tracking status (for example, "Released"). Keep list pages
         # renderable and preserve the value when no local label exists.
         return str(media_status)
+
+
+@register.simple_tag
+def detail_status_menu(current_instance):
+    """Return the props of the detail page's one-tap status control, or None.
+
+    Offered only for a tracked entry of a type the card's quick status covers,
+    so the detail page and the card change status through the same rule. The
+    identity comes from the tracked entry's own item, so the caller's `media`
+    (which may be the item or the entry) does not matter.
+    """
+    item = getattr(current_instance, "item", None)
+    if item is None:
+        return None
+    quick = quick_status_identity(
+        item.media_type,
+        item.source,
+        item.media_id,
+        getattr(item, "season_number", None),
+        current_instance,
+    )
+    if quick is None:
+        return None
+    return {
+        **quick,
+        "basePath": script_prefix(),
+        "currentLabel": str(media_status_readable(quick["status"])),
+        "options": [
+            {"value": value, "label": str(media_status_readable(value))}
+            for value in QUICK_STATUS_OPTIONS
+        ],
+        "changedMessage": str(_("Status changed to %(status)s.")),
+        "errorMessage": str(_("Could not change status. Please try again.")),
+    }
 
 
 @register.filter
@@ -2612,7 +2647,6 @@ def shell_topbar_react(context, public=False):
             "id": f"shell-{uuid4().hex[:8]}",
             "props": {
                 "variant": "public",
-                "showMenu": False,
                 "showSearch": False,
                 "themeToggle": False,
                 "logo": _shell_logo(user),
@@ -2637,7 +2671,6 @@ def shell_topbar_react(context, public=False):
         "id": f"shell-{uuid4().hex[:8]}",
         "props": {
             "variant": "app",
-            "showMenu": not public_view,
             "showSearch": not public_view,
             "themeToggle": bool(
                 user
@@ -2667,7 +2700,6 @@ def _shell_logo(user):
 
 def _shell_labels():
     return {
-        "menu": str(_("Toggle navigation menu")),
         "closeMenu": str(_("Close navigation menu")),
         "navigation": str(_("Navigation")),
         "toggleTheme": str(_("Toggle theme")),

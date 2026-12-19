@@ -2,6 +2,14 @@
 
 ## Now
 
+- [ ] Sync Calibre-Web : importer la progression Kobo (FEAT-20261215-KOBO).
+  - Tests faits : livre commencé sur la Kobo passé En cours bien que listbooks dise non lu (read_status booléen), URL/jeton Kobo acceptés, lecture du signet Kobo (arrondi, 302/401), pages = % × pages (sinon %), un changement de % seul relance la mise à jour, pas d'appel pour les livres non lus ou lus, pas de jeton = état inchangé, jeton refusé = un seul avertissement et sync poursuivie, jeton conservé si champ vide.
+  - Reste : recette Unraid sur un livre en cours (Abaddon's Gate, 22 % sur la Kobo).
+
+- [ ] Sync Calibre-Web : ne plus créer de doublons ni de lectures « lues aujourd'hui » (FIX-20261215-CWA).
+  - Tests faits : lu au premier passage sans date inventée, date posée seulement quand le lien passe à lu, En cours local gardé face à un non-lu CWA, relecture (2 lignes Book) sans MultipleObjectsReturned, édition traduite rattachée par titre fournisseur puis par série et tome. 5 rouges sur l'ancien code puis 23 verts (`test_calibreweb`, `test_match_correction_relations`), Ruff OK.
+  - Reste : recette Unraid (prochain livre ajouté dans CWA, relecture d'un livre lié).
+
 - [ ] Détecter les épisodes sautés sans inclure les spéciaux ni les sorties futures.
   - Tests à faire : épisodes aérés, spéciaux et sorties futures exclus, titres masqués selon le réglage.
 

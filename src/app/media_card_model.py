@@ -7,6 +7,7 @@ modals and the rating button are added by later slices.
 """
 
 import re
+from decimal import Decimal
 
 from django.urls import reverse
 from django.utils.translation import gettext as _
@@ -16,6 +17,7 @@ import app.helpers
 from app.artwork_sizes import card_image_url
 from app.icon_specs import file_icon, type_icon
 from app.models import MediaTypes, Status
+from app.quick_status import quick_status_identity
 from app.templatetags import app_tags
 from users.templatetags import user_tags
 
@@ -435,6 +437,16 @@ def _corner_chips(ctx, media_type):
         and _safe(item, "provider_metadata_status") == "local_only_missing_season"
     ):
         chips.append({"kind": "local-only", "text": _("Local only")})
+    position = _safe(item, "series_position")
+    if ctx.get("show_series_position") and position is not None:
+        # floatformat("-2") would print 2.5 as "2.50"; a normalized decimal keeps "2.5" and "3".
+        number = format(Decimal(str(position)).normalize(), "f")
+        chips.append({
+            "kind": "series-position",
+            "text": f"#{number}",
+            "title": _("Book %(value_1)s in series") % {"value_1": number},
+            "position": "top-right",
+        })
     done = ctx.get("collection_completeness")
     if done and done.get("is_partial"):
         chips.append({
@@ -492,21 +504,15 @@ def card_model(ctx):
         if _safe(tracked_item, "id") != _safe(item, "id")
         else media_type
     )
-    source = _safe(tracked_item, "source")
-    media_id = _safe(tracked_item, "media_id")
-    # These types use the generic consumption API. Episodes, videos and music
-    # entities have different write semantics and must keep their own actions.
-    quick_types = {"movie", "tv", "season", "anime", "manga", "book", "comic", "comicissue", "game", "boardgame"}
     quick_status = None
-    if (tracking_type in quick_types and source and media_id and actions
-            and not (source == "manual" and not ctx.get("media"))
-            and any(action.get("modal") == "track" for action in actions["items"])):
-        quick_status = {
-            "identity": {"mediaType": tracking_type, "source": source, "mediaId": str(media_id),
-                         "seasonNumber": _safe(tracked_item, "season_number"), "instanceId": _safe(ctx.get("media"), "id")},
-            "tracked": bool(ctx.get("media")),
-            "status": _safe(ctx.get("media"), "aggregated_status") or _safe(ctx.get("media"), "status") or "",
-        }
+    if actions and any(action.get("modal") == "track" for action in actions["items"]):
+        quick_status = quick_status_identity(
+            tracking_type,
+            _safe(tracked_item, "source"),
+            _safe(tracked_item, "media_id"),
+            _safe(tracked_item, "season_number"),
+            ctx.get("media"),
+        )
     return {
         "mediaType": _safe(item, "media_type"),
         "shape": card_shape(media_type, bool(ctx.get("video_landscape"))),

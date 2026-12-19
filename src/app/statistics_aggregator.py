@@ -1,7 +1,9 @@
 """Range-level statistics aggregator — extracted from statistics_cache.py."""
 
 import calendar
+import contextlib
 import copy
+import functools
 import heapq
 import itertools
 import logging
@@ -15,6 +17,7 @@ from django.apps import apps
 from django.conf import settings
 from django.core.cache import cache
 from django.db.models import Model
+from django.urls import get_script_prefix, get_urlconf, set_script_prefix, set_urlconf
 from django.utils import timezone
 from django.utils.translation import gettext_noop
 
@@ -40,6 +43,7 @@ from app.statistics_talent import (
     STATISTICS_TOP_RATED_OVERALL,
     _aggregate_top_talent,
 )
+from app.stats_book_insights import build_book_reading_insights
 from app.stats_utils import _coerce_genre_list
 from app.templatetags import app_tags
 
@@ -2680,6 +2684,11 @@ def _build_reading_consumption(acc, user, media_type, start_date, end_date, row_
         "highlight_genres": highlight_genres,
         "top_genres": genre_items,
         "highlights": _reading_highlights(top_items, average_completed_length),
+        "insights": (
+            build_book_reading_insights(user, start_date, end_date)
+            if media_type == MediaTypes.BOOK.value
+            else None
+        ),
     }
 
 
@@ -3147,6 +3156,44 @@ def _build_consumption_stats_by_type(
 # --- The range aggregate ---------------------------------------------------
 
 
+_WORKER_URLCONF = "config.celery_urls"
+
+
+@contextlib.contextmanager
+def _app_routes():
+    """Let ``reverse()`` find app pages while a Celery worker builds statistics.
+
+    Workers run with an empty ROOT_URLCONF and never handle a request, so the
+    highlight links built during aggregation raised NoReverseMatch and no
+    snapshot was ever refreshed. ``app.urls`` is mounted at the site root and
+    imports cleanly in a worker (``config.urls`` needs allauth, which workers
+    leave out). The BASE_URL subpath is applied by hand for the same reason as
+    in ``integrations.plex_cover``.
+    """
+    if settings.ROOT_URLCONF != _WORKER_URLCONF or get_urlconf() is not None:
+        yield
+        return
+    prefix = get_script_prefix()
+    set_urlconf("app.urls")
+    if prefix == "/" and settings.FORCE_SCRIPT_NAME:
+        set_script_prefix(settings.FORCE_SCRIPT_NAME)
+    try:
+        yield
+    finally:
+        set_urlconf(None)
+        set_script_prefix(prefix)
+
+
+def _with_app_routes(func):
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        with _app_routes():
+            return func(*args, **kwargs)
+
+    return wrapper
+
+
+@_with_app_routes
 def _aggregate_statistics_from_days(
     user,
     day_list,

@@ -39,6 +39,9 @@ export const themeSwatches = Object.fromEntries([
   ['nord', PRESETS.nord.background, PRESETS.nord.accent, 0.52, PRESETS.nord.text, 0.76],
   ['gruvbox', PRESETS.gruvbox.background, PRESETS.gruvbox.accent, 0.52, PRESETS.gruvbox.link, 0.76],
   ['oled', PRESETS.oled.background, PRESETS.oled.accent, 0.65],
+  ['graphite', PRESETS.graphite.background, PRESETS.graphite.accent, 0.58, PRESETS.graphite.link, 0.8],
+  ['midnight_emerald', PRESETS.midnight_emerald.background, PRESETS.midnight_emerald.accent, 0.56, PRESETS.midnight_emerald.link, 0.78],
+  ['rose_pine', PRESETS.rose_pine.background, PRESETS.rose_pine.accent, 0.52, PRESETS.rose_pine.link, 0.76],
   ['plex', PRESETS.plex.background, PRESETS.plex.accent, 0.65],
   ['projector', PRESETS.projector.background, PRESETS.projector.accent, 0.65],
   ['video_store', PRESETS.video_store.background, PRESETS.video_store.accent, 0.5, PRESETS.video_store.link, 0.75],
@@ -65,6 +68,23 @@ themeSwatches.glass = {
     ] },
     { tag: 'rect', attrs: { width: '44', height: '44', fill: 'url(#theme-glass-base)' }, children: [] },
     { tag: 'rect', attrs: { width: '44', height: '44', fill: 'url(#theme-glass-glow)' }, children: [] },
+  ],
+};
+
+themeSwatches.aurora = {
+  viewBox: '0 0 44 44', root: { fill: 'none' }, children: [
+    { tag: 'defs', attrs: {}, children: [
+      { tag: 'linearGradient', attrs: { id: 'theme-aurora-base', x1: '0%', y1: '0%', x2: '100%', y2: '100%' }, children: [
+        { tag: 'stop', attrs: { offset: '50%', 'stop-color': '#050d12' }, children: [] },
+        { tag: 'stop', attrs: { offset: '100%', 'stop-color': PRESETS.aurora.accent }, children: [] },
+      ] },
+      { tag: 'radialGradient', attrs: { id: 'theme-aurora-glow', cx: '28%', cy: '22%', r: '42%' }, children: [
+        { tag: 'stop', attrs: { offset: '0%', 'stop-color': '#38bdf8' }, children: [] },
+        { tag: 'stop', attrs: { offset: '100%', 'stop-color': '#38bdf8', 'stop-opacity': '0' }, children: [] },
+      ] },
+    ] },
+    { tag: 'rect', attrs: { width: '44', height: '44', fill: 'url(#theme-aurora-base)' }, children: [] },
+    { tag: 'rect', attrs: { width: '44', height: '44', fill: 'url(#theme-aurora-glow)' }, children: [] },
   ],
 };
 

@@ -260,6 +260,10 @@ class ThemeChoices(models.TextChoices):
     GRUVBOX = "gruvbox", _("Gruvbox")
     OLED = "oled", _("OLED")
     GLASS = "glass", _("Glass cinema")
+    GRAPHITE = "graphite", _("Graphite Studio")
+    AURORA = "aurora", _("Aurora Glass")
+    MIDNIGHT_EMERALD = "midnight_emerald", _("Midnight Emerald")
+    ROSE_PINE = "rose_pine", _("Rosé Pine")
     PLEX = "plex", _("Plex inspired")
     PROJECTOR = "projector", _("Projector")
     VIDEO_STORE = "video_store", _("Video store")
@@ -2255,6 +2259,10 @@ class User(AbstractUser):
                 "Import from BookOrbit",
                 "Import from BookOrbit (Recurring)",
             ],
+            "calibreweb": [
+                "Import from Calibre-Web",
+                "Import from Calibre-Web (Recurring)",
+            ],
             "storyteller": [
                 "Import from Storyteller",
                 "Import from Storyteller (Recurring)",
@@ -2294,6 +2302,7 @@ class User(AbstractUser):
             "kavita": ["Import from Kavita (Recurring)"],
             "komga": ["Import from Komga (Recurring)"],
             "bookorbit": ["Import from BookOrbit (Recurring)"],
+            "calibreweb": ["Import from Calibre-Web (Recurring)"],
             "hardcover": ["Import from Hardcover Account"],
             "storyteller": ["Import from Storyteller (Recurring)"],
             "pocketcasts": ["Import from Pocket Casts (Recurring)"],

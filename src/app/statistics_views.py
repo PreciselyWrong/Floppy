@@ -4,6 +4,7 @@ import re
 from datetime import date, datetime, timedelta
 
 from dateutil.relativedelta import relativedelta
+from django.conf import settings
 from django.db.utils import OperationalError
 from django.http import JsonResponse
 from django.shortcuts import render
@@ -12,7 +13,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.utils.timesince import timesince
-from django.utils.translation import gettext, gettext_noop
+from django.utils.translation import gettext, gettext_noop, ngettext
 from django.views.decorators.http import require_GET, require_POST
 
 from app import config, statistics_cache, stats_cast_crew
@@ -678,9 +679,17 @@ def _build_statistics_react_props(user, context, statistics_data):
 
     def summary_for(media_type, comparison):
         row = summary_stats_by_type.get(media_type) or {}
-        return _statistics_summary_model(
+        summary = _statistics_summary_model(
             media_type, row, comparison, comparison_period
         )
+        # Books record pages, not time: without this the headline reads "0 hours".
+        if media_type == MediaTypes.BOOK.value:
+            units = (context.get("book_consumption") or {}).get("units") or {}
+            summary["unitTotal"] = round(units.get("total") or 0)
+            summary["unitPerDay"] = units.get("per_day") or 0
+            summary["unitLabel"] = gettext("pages")
+        return summary
+
 
     summary_all = summary_for("all", total_comparison)
     range_days = _statistics_range_days(
@@ -796,11 +805,202 @@ def _statistics_overview_chart(key, title, chart, color):
     }
 
 
+def _statistics_image(value):
+    if not value or value == getattr(settings, "IMG_NONE", None):
+        return ""
+    return app_tags.image_url(value)
+
+
+def _statistics_plural(count, one, many):
+    return ngettext(one, many, int(count or 0)) % {"count": int(count or 0)}
+
+
+def _statistics_overview_item(title, subtitle="", value="", image="", href="", key=""):
+    return {
+        "key": key or title,
+        "title": title or "",
+        "subtitle": subtitle,
+        "value": str(value) if value not in (None, "") else "",
+        "image": _statistics_image(image),
+        "href": href,
+    }
+
+
+def _statistics_overview_panel(key, title, items, round_images=False):
+    return {
+        "key": key,
+        "title": title,
+        "roundImages": round_images,
+        "items": items,
+    }
+
+
+def _statistics_change_copy(change):
+    if change is None:
+        return ""
+    return gettext("vs previous period: %(change)s") % {"change": f"{change:+d}"}
+
+
+def _statistics_duration_copy(duration):
+    parts = []
+    for label, entry in (
+        (gettext("Longest"), duration["longest"]),
+        (gettext("Shortest"), duration["shortest"]),
+    ):
+        if entry:
+            parts.append(f"{label}: {entry['title']} ({entry['days']:g})")
+    return " · ".join(parts)
+
+
+def _statistics_book_insight_facts(insights):
+    finished = insights["finished"]
+    facts = [
+        {
+            "key": "book-finished",
+            "label": gettext("Books Finished"),
+            "value": str(finished["count"]),
+            "copy": _statistics_change_copy(finished["count_change"]),
+        },
+        {
+            "key": "book-pages",
+            "label": gettext("Pages in Finished Books"),
+            "value": str(finished["pages"]),
+            "copy": _statistics_change_copy(finished["pages_change"]),
+        },
+    ]
+    rating = insights["rating"]
+    if rating["average"] is not None:
+        facts.append({
+            "key": "book-rating",
+            "label": gettext("Average Rating"),
+            "value": f"{rating['average']:g}",
+            "copy": _statistics_plural(
+                rating["rated"],
+                "from %(count)s rated book",
+                "from %(count)s rated books",
+            ),
+        })
+    facts.append({
+        "key": "book-reading",
+        "label": gettext("Currently Reading"),
+        "value": str(insights["currently_reading"]),
+        "copy": "",
+    })
+    average_pages = insights["page_buckets"]["average"]
+    if average_pages:
+        facts.append({
+            "key": "book-average-length",
+            "label": gettext("Average Length"),
+            "value": gettext("%(pages)s pages") % {"pages": f"{average_pages:g}"},
+            "copy": "",
+        })
+    duration = insights["duration"]
+    if duration["average_days"] is not None:
+        facts.append({
+            "key": "book-duration",
+            "label": gettext("Average Reading Time"),
+            "value": gettext("%(days)s days") % {"days": f"{duration['average_days']:g}"},
+            "copy": _statistics_duration_copy(duration),
+        })
+    return facts
+
+
+def _statistics_book_count_items(rows):
+    return [
+        _statistics_overview_item(
+            title,
+            subtitle=_statistics_plural(count, "%(count)s book", "%(count)s books"),
+            key=key,
+        )
+        for key, title, count in rows
+    ]
+
+
+def _statistics_book_insight_panels(insights):
+    buckets = insights["page_buckets"]
+    length_rows = [
+        ("under-300", gettext("Under 300 pages"), buckets["under_300"]),
+        ("300-499", gettext("300 to 499 pages"), buckets["300_499"]),
+        ("500-plus", gettext("500 pages or more"), buckets["500_plus"]),
+    ]
+    panels = []
+    if any(count for _key, _title, count in length_rows):
+        panels.append(_statistics_overview_panel(
+            "book-lengths", gettext("Length"),
+            _statistics_book_count_items(length_rows),
+        ))
+    if insights["formats"]:
+        panels.append(_statistics_overview_panel(
+            "book-formats", gettext("Format"),
+            _statistics_book_count_items([
+                (f"format:{row['key']}", row["label"], row["count"])
+                for row in insights["formats"]
+            ]),
+        ))
+    if insights["rating"]["distribution"]:
+        panels.append(_statistics_overview_panel(
+            "book-ratings", gettext("Rating Distribution"),
+            _statistics_book_count_items([
+                (f"score:{row['score']:g}", f"{row['score']:g}", row["count"])
+                for row in insights["rating"]["distribution"]
+            ]),
+        ))
+    if insights["series"]:
+        panels.append(_statistics_overview_panel(
+            "book-series", gettext("Top Series"),
+            _statistics_book_count_items([
+                (f"series:{row['name']}", row["name"], row["count"])
+                for row in insights["series"]
+            ]),
+        ))
+    return panels
+
+
+def _statistics_book_insight_note(insights):
+    undated = insights["undated_completed"]
+    if not undated:
+        return ""
+    return _statistics_plural(
+        undated,
+        "%(count)s completed book without an end date counts in all-time totals only.",
+        "%(count)s completed books without an end date count in all-time totals only.",
+    )
+
+
+def _statistics_book_overview(context, range_label):
+    """Books keep their reading insights: pages, lengths, formats and series."""
+    insights = (context.get("book_consumption") or {}).get("insights")
+    if not insights or not insights["has_data"]:
+        return None
+    return {
+        "id": MediaTypes.BOOK.value,
+        "typeValue": MediaTypes.BOOK.value,
+        "typeLabel": gettext("Books"),
+        "title": gettext("Activity Overview"),
+        "rangeLabel": range_label,
+        "facts": _statistics_book_insight_facts(insights),
+        "charts": [],
+        "panels": _statistics_book_insight_panels(insights),
+        "note": _statistics_book_insight_note(insights),
+    }
+
+
 def _statistics_media_overview_models(context, range_label):
-    """Video games keep their own charts; other types are covered by rankings."""
+    """Video games keep their charts, books their reading insights; rankings cover the rest."""
+    models = {}
+    game = _statistics_game_overview(context, range_label)
+    if game:
+        models[MediaTypes.GAME.value] = game
+    book = _statistics_book_overview(context, range_label)
+    if book:
+        models[MediaTypes.BOOK.value] = book
+    return models
+
+
+def _statistics_game_overview(context, range_label):
     consumption = context.get("game_consumption") or {}
     if not consumption.get("has_data"):
-        return {}
+        return None
     color = _statistics_media_color(context, MediaTypes.GAME.value)
     source = consumption.get("charts") or {}
     wanted = [
@@ -815,17 +1015,15 @@ def _statistics_media_overview_models(context, range_label):
     ]
     charts = [chart for chart in charts if chart["labels"]]
     if not charts:
-        return {}
+        return None
     return {
-        MediaTypes.GAME.value: {
-            "id": "game",
-            "typeValue": "game",
-            "typeLabel": gettext("Video Games"),
-            "title": gettext("Activity Overview"),
-            "rangeLabel": range_label,
-            "charts": charts,
-            "panels": [],
-        },
+        "id": "game",
+        "typeValue": "game",
+        "typeLabel": gettext("Video Games"),
+        "title": gettext("Activity Overview"),
+        "rangeLabel": range_label,
+        "charts": charts,
+        "panels": [],
     }
 
 

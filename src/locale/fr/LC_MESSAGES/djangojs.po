@@ -1523,3 +1523,115 @@ msgstr "Rechercher dans toute la bibliothèque..."
 #: templates/users/home_screen.html
 msgid "Up Next"
 msgstr "À suivre"
+
+#: frontend/ui/statistics
+msgid "Date range"
+msgstr "Période"
+
+#: frontend/ui/statistics
+msgid "Compare to:"
+msgstr "Comparer à :"
+
+#: frontend/ui/statistics
+msgid "Start Date"
+msgstr "Date de début"
+
+#: frontend/ui/statistics
+msgid "End Date"
+msgstr "Date de fin"
+
+#: frontend/ui/statistics
+msgid "Apply Range"
+msgstr "Appliquer"
+
+#: frontend/ui/statistics
+msgid "Refresh statistics"
+msgstr "Actualiser les statistiques"
+
+#: frontend/ui/statistics
+msgid "Refreshing statistics"
+msgstr "Actualisation des statistiques"
+
+#: frontend/ui/statistics
+msgid "Cancel"
+msgstr "Annuler"
+
+#: frontend/ui/statistics
+msgid "Close"
+msgstr "Fermer"
+
+#: frontend/ui/statistics
+msgid "Media type"
+msgstr "Type de média"
+
+#: frontend/ui/statistics
+msgid "You've spent"
+msgstr "Vous avez passé"
+
+#: frontend/ui/statistics
+msgid "You've read"
+msgstr "Vous avez lu"
+
+#: frontend/ui/statistics
+msgid "hours"
+msgstr "heures"
+
+#: frontend/ui/statistics
+msgid "with"
+msgstr "avec"
+
+#: frontend/ui/statistics
+msgid "across"
+msgstr "sur"
+
+#: frontend/ui/statistics
+msgid "per day"
+msgstr "par jour"
+
+#: frontend/ui/statistics
+msgid "That's"
+msgstr "Soit"
+
+#: frontend/ui/statistics
+msgid "days of"
+msgstr "jours de"
+
+#: frontend/ui/statistics
+msgid ". Keep exploring."
+msgstr ". Continuez à explorer."
+
+#: frontend/ui/statistics
+msgid "day"
+msgstr "jour"
+
+#: frontend/ui/statistics
+msgid "days"
+msgstr "jours"
+
+#: frontend/ui/statistics
+msgid "Avg. Daily"
+msgstr "Moy. par jour"
+
+#: frontend/ui/statistics
+msgid "Avg. Rating"
+msgstr "Note moyenne"
+
+#: frontend/ui/statistics
+msgid "Completion"
+msgstr "Terminés"
+
+#: frontend/ui/statistics
+msgid "Busiest Day"
+msgstr "Jour le plus actif"
+
+#: frontend/ui/statistics
+msgid "Streak"
+msgstr "Série"
+
+#: frontend/ui/statistics
+msgid "Your Highlights"
+msgstr "Vos temps forts"
+
+#: frontend/ui/statistics
+msgid "Standouts from your library this period."
+msgstr "Ce qui ressort de votre bibliothèque sur cette période."

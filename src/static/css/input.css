@@ -160,7 +160,8 @@ body > div > div > div > [aria-modal="true"] > div > div:not([data-testid="ancho
   --header-safe-top: calc(var(--safe-top) - var(--rail-top));
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
-
+  /* Phone tab bar height in base.html, which main and floating controls clear. */
+  --mobile-nav-height: 3.5rem;
   --color-surface: #2a2f35;
   --color-surface-strong: #39404b;
   --color-surface-hover: #454d5a;
@@ -201,8 +202,15 @@ body > div > div > div > [aria-modal="true"] > div > div:not([data-testid="ancho
   color-scheme: dark;
 }
 
+/* Floating actions sit above the phone tab bar; wider screens keep their own offset. */
+@media (max-width: 1023.98px) {
+  :root {
+    --floating-action-bottom: calc(var(--mobile-nav-height) + var(--safe-bottom) + 1rem);
+  }
+}
+
 @media (prefers-color-scheme: light) {
-  :root:not(.light):not(.dark):not(.catppuccin_mocha):not(.dracula):not(.nord):not(.gruvbox):not(.oled):not(.glass):not(.plex):not(.projector):not(.video_store):not(.custom) {
+  :root:not(.light):not(.dark):not(.catppuccin_mocha):not(.dracula):not(.nord):not(.gruvbox):not(.oled):not(.glass):not(.graphite):not(.aurora):not(.midnight_emerald):not(.rose_pine):not(.plex):not(.projector):not(.video_store):not(.custom) {
     --color-surface: #ffffff;
     --color-surface-strong: #f1f3f5;
     --color-surface-hover: #e9ecef;
@@ -483,6 +491,184 @@ html.glass {
   color-scheme: dark;
 }
 
+html.graphite {
+  --theme-radius: 10px;
+  --theme-blur: 18px;
+  --theme-surface-opacity: 72%;
+  --motion-duration: 140ms;
+  --motion-distance: 2px;
+  --motion-ease: cubic-bezier(0.2, 0, 0, 1);
+  --color-page-bg: transparent;
+  --color-sidebar: #07080a;
+  --color-sidebar-glass: rgba(11, 13, 18, 0.62);
+  --color-surface: #13161b;
+  --color-surface-strong: #1a1e25;
+  --color-surface-hover: #232832;
+  --color-panel: #0e1116;
+  --color-surface-alt: #181c23;
+  --color-surface-muted: #20252e;
+  --color-surface-dim: #090b0e;
+  --color-surface-border: #262b35;
+  --color-border: #1c2028;
+  --color-hover-dim: #141820;
+  --color-text: #f3f5f8;
+  --color-text-secondary: #cbd2dc;
+  --color-text-muted: #8f9aa8;
+  --color-accent: #7c8aff;
+  --color-accent-contrast: #07080a;
+  --color-accent-strong: #5b6cf9;
+  --color-accent-strong-hover: #7180ff;
+  --color-accent-strong-contrast: #ffffff;
+  --color-nav-active-bg: rgba(124, 138, 255, 0.18);
+  --color-nav-active-border: rgba(124, 138, 255, 0.45);
+  --theme-search-radius: 9999px;
+  --color-search-bg: rgba(19, 22, 27, 0.72);
+  --color-search-border: rgba(124, 138, 255, 0.32);
+  --color-link: #a5b4fc;
+  --color-link-hover: #c7d2fe;
+  background-color: #090b0f;
+  background-image:
+    radial-gradient(ellipse 72% 48% at 14% 12%, rgb(124 138 255 / 22%), transparent 58%),
+    radial-gradient(ellipse 60% 42% at 84% 14%, rgb(99 102 241 / 16%), transparent 56%),
+    radial-gradient(ellipse 50% 40% at 50% 95%, rgb(129 140 248 / 12%), transparent 60%),
+    linear-gradient(180deg, #0b0d12 0%, #07090d 100%);
+  background-attachment: fixed;
+  color-scheme: dark;
+}
+
+html.aurora {
+  --theme-radius: 16px;
+  --theme-blur: 24px;
+  --theme-surface-opacity: 60%;
+  --motion-duration: 300ms;
+  --motion-distance: 6px;
+  --motion-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --color-page-bg: transparent;
+  --color-sidebar: #051017;
+  --color-sidebar-glass: rgba(5, 20, 29, 0.54);
+  --color-surface: #0b1c24;
+  --color-surface-strong: #132c37;
+  --color-surface-hover: #1b3d4b;
+  --color-panel: #08151c;
+  --color-surface-alt: #102631;
+  --color-surface-muted: #183642;
+  --color-surface-dim: #050f15;
+  --color-surface-border: #285666;
+  --color-border: #183844;
+  --color-hover-dim: #0e2530;
+  --color-text: #f0fdf9;
+  --color-text-secondary: #cbe8e1;
+  --color-text-muted: #8eb8ae;
+  --color-accent: #2dd4bf;
+  --color-accent-contrast: #041114;
+  --color-accent-strong: #0d9488;
+  --color-accent-strong-hover: #14b8a6;
+  --color-accent-strong-contrast: #f0fdf9;
+  --color-nav-active-bg: rgba(45, 212, 191, 0.18);
+  --color-nav-active-border: rgba(45, 212, 191, 0.48);
+  --theme-search-radius: 9999px;
+  --color-search-bg: rgba(11, 28, 36, 0.64);
+  --color-search-border: rgba(45, 212, 191, 0.34);
+  --color-link: #5eead4;
+  --color-link-hover: #99f6e4;
+  background-color: #040b10;
+  background-image:
+    radial-gradient(ellipse 68% 52% at 10% 14%, rgb(16 185 129 / 34%), transparent 56%),
+    radial-gradient(ellipse 58% 48% at 86% 10%, rgb(56 189 248 / 28%), transparent 56%),
+    radial-gradient(ellipse 54% 42% at 52% 94%, rgb(45 212 191 / 20%), transparent 58%),
+    linear-gradient(155deg, #040b10 0%, #071b26 50%, #03090e 100%);
+  background-attachment: fixed;
+  color-scheme: dark;
+}
+
+html.midnight_emerald {
+  --theme-radius: 14px;
+  --theme-blur: 20px;
+  --theme-surface-opacity: 68%;
+  --motion-duration: 220ms;
+  --motion-distance: 4px;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --color-page-bg: transparent;
+  --color-sidebar: #040a08;
+  --color-sidebar-glass: rgba(6, 18, 14, 0.58);
+  --color-surface: #0f1f1a;
+  --color-surface-strong: #172e27;
+  --color-surface-hover: #203d34;
+  --color-panel: #0a1612;
+  --color-surface-alt: #142822;
+  --color-surface-muted: #1c362e;
+  --color-surface-dim: #050d0a;
+  --color-surface-border: #294c40;
+  --color-border: #1b332b;
+  --color-hover-dim: #11241e;
+  --color-text: #edf7f3;
+  --color-text-secondary: #c7dfd6;
+  --color-text-muted: #8fb3a6;
+  --color-accent: #34d399;
+  --color-accent-contrast: #04120d;
+  --color-accent-strong: #059669;
+  --color-accent-strong-hover: #10b981;
+  --color-accent-strong-contrast: #f0fdf9;
+  --color-nav-active-bg: rgba(52, 211, 153, 0.18);
+  --color-nav-active-border: rgba(52, 211, 153, 0.45);
+  --theme-search-radius: 9999px;
+  --color-search-bg: rgba(15, 31, 26, 0.70);
+  --color-search-border: rgba(52, 211, 153, 0.32);
+  --color-link: #6ee7b7;
+  --color-link-hover: #a7f3d0;
+  background-color: #060f0c;
+  background-image:
+    radial-gradient(ellipse 66% 50% at 10% 10%, rgb(16 185 129 / 28%), transparent 56%),
+    radial-gradient(ellipse 52% 44% at 88% 18%, rgb(52 211 153 / 18%), transparent 56%),
+    linear-gradient(160deg, #06100d 0%, #081a14 55%, #040b09 100%);
+  background-attachment: fixed;
+  color-scheme: dark;
+}
+
+html.rose_pine {
+  --theme-radius: 14px;
+  --theme-blur: 20px;
+  --theme-surface-opacity: 70%;
+  --motion-duration: 240ms;
+  --motion-distance: 4px;
+  --motion-ease: cubic-bezier(0.25, 1, 0.5, 1);
+  --color-page-bg: transparent;
+  --color-sidebar: #13111c;
+  --color-sidebar-glass: rgba(21, 18, 32, 0.62);
+  --color-surface: #1f1d2e;
+  --color-surface-strong: #2a273f;
+  --color-surface-hover: #35324e;
+  --color-panel: #161420;
+  --color-surface-alt: #26233a;
+  --color-surface-muted: #2f2c46;
+  --color-surface-dim: #14121d;
+  --color-surface-border: #4c4669;
+  --color-border: #2f2c46;
+  --color-hover-dim: #221f33;
+  --color-text: #e0def4;
+  --color-text-secondary: #c4c0de;
+  --color-text-muted: #9b96b8;
+  --color-accent: #ebbcba;
+  --color-accent-contrast: #191724;
+  --color-accent-strong: #c46880;
+  --color-accent-strong-hover: #d67a92;
+  --color-accent-strong-contrast: #fff8fa;
+  --color-nav-active-bg: rgba(235, 188, 186, 0.17);
+  --color-nav-active-border: rgba(235, 188, 186, 0.42);
+  --theme-search-radius: 9999px;
+  --color-search-bg: rgba(31, 29, 46, 0.72);
+  --color-search-border: rgba(235, 188, 186, 0.30);
+  --color-link: #c4a7e7;
+  --color-link-hover: #dcc8f5;
+  background-color: #161421;
+  background-image:
+    radial-gradient(ellipse 68% 48% at 12% 10%, rgb(235 188 186 / 22%), transparent 56%),
+    radial-gradient(ellipse 58% 46% at 86% 12%, rgb(196 167 231 / 22%), transparent 56%),
+    linear-gradient(160deg, #191724 0%, #171422 55%, #12101b 100%);
+  background-attachment: fixed;
+  color-scheme: dark;
+}
+
 html.plex {
   --theme-radius: 10px;
   --motion-duration: 260ms;
@@ -690,7 +876,7 @@ main > .container:has(img[data-artwork-ready="true"]),
   position: absolute;
   inset: 0;
   /* Same 3px as the progress bar. */
-  border: 3px solid rgb(99 102 241);
+  border: 3px solid var(--color-accent);
   border-radius: inherit;
   pointer-events: none;
   /* Under the progress bar (z-20), so the bar never moves and the outline
@@ -856,6 +1042,10 @@ main > .container:has(img[data-artwork-ready="true"]),
 html.glass .brand-wordmark[data-brand-fill="theme_gradient"] {
   background-image: linear-gradient(110deg, #ffffff, #a5f3fc 52%, #c4b5fd);
 }
+
+html.aurora .brand-wordmark[data-brand-fill="theme_gradient"] {
+  background-image: linear-gradient(110deg, #f0fdf9, #5eead4 52%, #38bdf8);
+}
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -872,12 +1062,12 @@ html.glass .brand-wordmark[data-brand-fill="theme_gradient"] {
   }
 }
 
-html:is(.glass, .custom) [class*="bg-[var(--color-surface)]"] {
+html:is(.glass, .aurora, .graphite, .midnight_emerald, .rose_pine, .custom) [class*="bg-[var(--color-surface)]"] {
   background-color: color-mix(in srgb,
       var(--color-surface) var(--theme-surface-opacity),
       transparent);
-  backdrop-filter: blur(var(--theme-blur)) saturate(145%);
-  -webkit-backdrop-filter: blur(var(--theme-blur)) saturate(145%);
+  backdrop-filter: blur(var(--theme-blur)) saturate(165%);
+  -webkit-backdrop-filter: blur(var(--theme-blur)) saturate(165%);
 }
 
 /*
@@ -890,16 +1080,16 @@ html:is(.glass, .custom) [class*="bg-[var(--color-surface)]"] {
  * tinted background but drop the blur specifically on cards. Use `:is` so
  * this override matches the surface rule's specificity; `:where` loses to it.
  */
-html:is(.glass, .custom) :is(.media-card, .search-result-card, .search-result-card-square) {
+html:is(.glass, .aurora, .graphite, .midnight_emerald, .rose_pine, .custom) :is(.media-card, .search-result-card, .search-result-card-square) {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-html:is(.glass, .custom) [class*="bg-[var(--color-panel)]"] {
+html:is(.glass, .aurora, .graphite, .midnight_emerald, .rose_pine, .custom) [class*="bg-[var(--color-panel)]"] {
   background-color: color-mix(in srgb,
       var(--color-panel) var(--theme-surface-opacity),
       transparent);
-  backdrop-filter: blur(var(--theme-blur)) saturate(145%);
-  -webkit-backdrop-filter: blur(var(--theme-blur)) saturate(145%);
+  backdrop-filter: blur(var(--theme-blur)) saturate(165%);
+  -webkit-backdrop-filter: blur(var(--theme-blur)) saturate(165%);
 }
 
 /*
@@ -907,8 +1097,8 @@ html:is(.glass, .custom) [class*="bg-[var(--color-panel)]"] {
  * custom themes they stay solid: a translucent panel lets the text behind it
  * show through and hurts readability.
  */
-html:is(.glass, .custom) [class*="bg-[var(--color-surface)]"][class~="z-50"],
-html:is(.glass, .custom) [class*="bg-[var(--color-panel)]"][class~="z-50"] {
+html:is(.glass, .aurora, .graphite, .midnight_emerald, .rose_pine, .custom) [class*="bg-[var(--color-surface)]"][class~="z-50"],
+html:is(.glass, .aurora, .graphite, .midnight_emerald, .rose_pine, .custom) [class*="bg-[var(--color-panel)]"][class~="z-50"] {
   background-color: var(--color-surface);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -918,6 +1108,97 @@ html.glass [class*="bg-[var(--color-sidebar)]"] {
   background-color: rgb(12 16 32 / 76%);
   backdrop-filter: blur(22px) saturate(150%);
   -webkit-backdrop-filter: blur(22px) saturate(150%);
+}
+
+html:is(.aurora, .graphite, .midnight_emerald, .rose_pine) [class*="bg-[var(--color-sidebar)]"] {
+  background-color: var(--color-sidebar-glass);
+  backdrop-filter: blur(var(--theme-blur)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--theme-blur)) saturate(180%);
+  border-right-color: color-mix(in srgb, var(--color-surface-border) 50%, rgb(255 255 255 / 12%));
+}
+
+/* Modern dark atmospheric craft: specular top highlights, layered elevation,
+   frosted chrome, glowing active sidebar pills, cohesive accent primary CTAs,
+   and cinematic poster hover lift. Scoped strictly to the four modern presets. */
+html:is(.graphite, .aurora, .midnight_emerald, .rose_pine) :is(h1, h2) {
+  letter-spacing: -0.02em;
+}
+
+/* Cohesive primary buttons (Django templates + fallback indigo utilities). */
+html:is(.graphite, .aurora, .midnight_emerald, .rose_pine) :is(.bg-indigo-600, .bg-indigo-500) {
+  background-color: var(--color-accent-strong);
+  color: var(--color-accent-strong-contrast);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 22%),
+    0 8px 22px -8px color-mix(in srgb, var(--color-accent-strong) 75%, transparent);
+}
+
+html:is(.graphite, .aurora, .midnight_emerald, .rose_pine) :is(.bg-indigo-600, .bg-indigo-500):hover {
+  background-color: var(--color-accent-strong-hover);
+}
+
+/* Carousel selected thumbnail and accent border utilities match the active theme. */
+html:is(.graphite, .aurora, .midnight_emerald, .rose_pine) .border-indigo-500 {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 45%, transparent);
+}
+
+/* Luminous active sidebar pill instead of a flat border-colored rectangle. */
+html:is(.graphite, .aurora, .midnight_emerald, .rose_pine) #sidebar-nav a[class*="bg-[var(--color-border)]"] {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--color-accent) 20%, var(--color-surface)) 0%,
+    color-mix(in srgb, var(--color-accent) 8%, var(--color-surface)) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--color-accent) 36%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 12%),
+    0 4px 16px -6px color-mix(in srgb, var(--color-accent) 45%, transparent);
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+/* Specular rim and soft elevation on cards, panels, and detail boxes. */
+html:is(.graphite, .aurora, .midnight_emerald, .rose_pine) :is(
+  [class*="bg-[var(--color-surface)]"][class*="border"],
+  [class*="bg-[var(--color-panel)]"][class*="border"]
+):not(.media-card):not(.search-result-card):not(.search-result-card-square) {
+  border-color: color-mix(in srgb, var(--color-surface-border) 72%, rgb(255 255 255 / 14%));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 9%),
+    0 12px 30px -16px rgb(0 0 0 / 62%);
+}
+
+/* Subtle frosted top header chrome with hairline specular divider. */
+html:is(.graphite, .aurora, .midnight_emerald, .rose_pine) header {
+  background-color: color-mix(in srgb, var(--color-sidebar) 78%, transparent);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  border-bottom-color: color-mix(in srgb, var(--color-surface-border) 55%, rgb(255 255 255 / 10%));
+}
+
+/* Pill-style global search input with luminous accent focus halo. */
+html:is(.graphite, .aurora, .midnight_emerald, .rose_pine) [data-global-search-root] input[type="search"],
+html:is(.graphite, .aurora, .midnight_emerald, .rose_pine) [data-global-search-root] input[type="text"] {
+  border-radius: 9999px;
+  border-color: color-mix(in srgb, var(--color-surface-border) 68%, rgb(255 255 255 / 14%));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 7%);
+}
+
+html:is(.graphite, .aurora, .midnight_emerald, .rose_pine) [data-global-search-root] input:focus {
+  border-color: color-mix(in srgb, var(--color-accent) 70%, transparent);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--color-accent) 22%, transparent),
+    inset 0 1px 0 rgb(255 255 255 / 10%);
+}
+
+/* Cinematic poster hover elevation with subtle theme-tinted rim glow. */
+@media (hover: hover) and (pointer: fine) {
+  html:is(.graphite, .aurora, .midnight_emerald, .rose_pine) .media-card:hover .media-card-visual {
+    box-shadow:
+      0 18px 34px -14px rgb(0 0 0 / 78%),
+      0 0 0 1px color-mix(in srgb, var(--color-accent) 42%, transparent);
+  }
 }
 
 .theme-swatch {
@@ -961,6 +1242,22 @@ html.glass [class*="bg-[var(--color-sidebar)]"] {
   background: radial-gradient(circle at 30% 25%, #67e8f9, transparent 38%), linear-gradient(135deg, #0d1122 0 55%, #8b7cff 100%);
 }
 
+.theme-swatch-graphite {
+  background: linear-gradient(135deg, #0b0d10 0 58%, #7c8aff 58% 80%, #a5b4fc 80%);
+}
+
+.theme-swatch-aurora {
+  background: radial-gradient(circle at 28% 22%, #38bdf8, transparent 42%), linear-gradient(135deg, #050d12 0 50%, #2dd4bf 100%);
+}
+
+.theme-swatch-midnight_emerald {
+  background: linear-gradient(135deg, #07110e 0 56%, #34d399 56% 78%, #6ee7b7 78%);
+}
+
+.theme-swatch-rose_pine {
+  background: linear-gradient(135deg, #191724 0 52%, #ebbcba 52% 76%, #c4a7e7 76%);
+}
+
 .theme-swatch-plex {
   background: linear-gradient(135deg, #0f0f0f 0 65%, #e5a00d 65%);
 }
@@ -993,11 +1290,11 @@ html.light .theme-toggle-icon-moon {
 }
 
 @media (prefers-color-scheme: light) {
-  html:not(.light):not(.dark):not(.catppuccin_mocha):not(.dracula):not(.nord):not(.gruvbox):not(.oled):not(.glass):not(.plex):not(.projector):not(.video_store):not(.custom) .theme-toggle-icon-sun {
+  html:not(.light):not(.dark):not(.catppuccin_mocha):not(.dracula):not(.nord):not(.gruvbox):not(.oled):not(.glass):not(.graphite):not(.aurora):not(.midnight_emerald):not(.rose_pine):not(.plex):not(.projector):not(.video_store):not(.custom) .theme-toggle-icon-sun {
     display: block;
   }
 
-  html:not(.light):not(.dark):not(.catppuccin_mocha):not(.dracula):not(.nord):not(.gruvbox):not(.oled):not(.glass):not(.plex):not(.projector):not(.video_store):not(.custom) .theme-toggle-icon-moon {
+  html:not(.light):not(.dark):not(.catppuccin_mocha):not(.dracula):not(.nord):not(.gruvbox):not(.oled):not(.glass):not(.graphite):not(.aurora):not(.midnight_emerald):not(.rose_pine):not(.plex):not(.projector):not(.video_store):not(.custom) .theme-toggle-icon-moon {
     display: none;
   }
 }
@@ -1023,6 +1320,29 @@ html.light .theme-toggle-icon-moon {
 .history-timeline-chip:focus-visible {
   border-color: var(--color-link);
   outline: none;
+}
+
+/* The header Filter button serves phones; the floating copy would duplicate it and cover the list. */
+@media (max-width: 1023.98px) {
+  [data-testid="history-filter-fab"] {
+    display: none;
+  }
+}
+
+/* Below lg the chips wrap instead of scrolling sideways, so none is cut at the edge. */
+@media (max-width: 1023.98px) {
+  .history-timeline-filters {
+    overflow: visible;
+  }
+
+  .history-timeline-filters > div {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .history-timeline-chip {
+    min-height: 2.75rem;
+  }
 }
 
 .history-timeline-chip-active {
@@ -1142,6 +1462,82 @@ html.light .theme-toggle-icon-moon {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border-width: 0;
+}
+
+/* Immediate page skeleton during boosted navigation.
+   Uses only theme tokens so solid and translucent/gradient themes stay seamless. */
+main.is-nav-loading > .nav-main-content {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 90ms ease-out;
+}
+
+.nav-skeleton {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.nav-skeleton[hidden] {
+  display: none;
+}
+
+.nav-skeleton-pane {
+  display: none;
+}
+
+.nav-skeleton[data-active-variant="grid"] [data-skeleton-variant="grid"],
+.nav-skeleton[data-active-variant="detail"] [data-skeleton-variant="detail"] {
+  display: block;
+}
+
+@keyframes nav-skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.nav-skeleton-block {
+  border-radius: var(--theme-radius);
+  border: 1px solid var(--color-border);
+  background: linear-gradient(
+    110deg,
+    var(--color-surface) 25%,
+    var(--color-surface-strong) 50%,
+    var(--color-surface) 75%
+  );
+  background-size: 220% 100%;
+  animation: nav-skeleton-shimmer 1.35s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-skeleton-block {
+    animation: none;
+    background: var(--color-surface);
+  }
+}
+
+/* Native-like tap responsiveness on touch devices: remove 300ms double-tap delay
+   and give immediate visual press feedback before the server responds. */
+a[href],
+button,
+.media-card {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .media-card:active {
+    transform: scale(0.975);
+    opacity: 0.9;
+    transition: transform 80ms ease-out, opacity 80ms ease-out;
+  }
 }
 
 .htmx-indicator {
@@ -1396,6 +1792,26 @@ html.light .theme-toggle-icon-moon {
   }
 }
 
+/* Below lg a control keeps its look but gets a 44px hit area: the ::after is invisible and clickable. */
+@media (max-width: 1023.98px) {
+  .touch-target::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 2.75rem);
+    height: max(100%, 2.75rem);
+    transform: translate(-50%, -50%);
+  }
+}
+
+/* Below lg the bottom tab bar covers the viewport edge; the sticky bar must sit above it. */
+@media (max-width: 1023.98px) {
+  .preferences-actions {
+    bottom: calc(var(--mobile-nav-height) + var(--safe-bottom) + 0.5rem);
+  }
+}
+
 @media (min-width: 48rem) {
   .preferences-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1520,7 +1936,7 @@ html.light .theme-toggle-icon-moon {
 
 .date-picker-quick-action:focus {
   outline: none;
-  box-shadow: 0 0 0 2px #6366f1;
+  box-shadow: 0 0 0 2px var(--color-accent);
 }
 
 .date-picker-quick-action:disabled {
@@ -1622,7 +2038,7 @@ html.light .theme-toggle-icon-moon {
 
 .date-picker-time-select:focus {
   outline: none;
-  box-shadow: 0 0 0 2px #6366f1;
+  box-shadow: 0 0 0 2px var(--color-accent);
   border-color: transparent;
 }
 
@@ -4583,6 +4999,11 @@ html.light .theme-toggle-icon-moon {
     text-overflow: clip;
   }
 
+  /* Phones stack the list filters so the sort label keeps its full width. */
+  .lists-filter-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .media-filter-toolbar {
     display: grid !important;
     /* The shared filter bar is one child that lays out its own three dropdowns
@@ -4947,6 +5368,14 @@ html.light .theme-toggle-icon-moon {
 .media-card-title-hover-1 { --card-title-hover-lines: 1; }
 .media-card-title-hover-2 { --card-title-hover-lines: 2; }
 .media-card-title-hover-3 { --card-title-hover-lines: 3; }
+
+/* Phones read titles over two lines; wider screens keep the card title setting. */
+@media (max-width: 39.99rem) {
+  .media-card-title-row,
+  .media-card-title {
+    --card-title-rest-lines: 2;
+  }
+}
 
 /* Tier board on a list page (lists/components/tier_board.html). */
 .tier-row {

@@ -929,11 +929,14 @@ export function HistoryDeleteDialog({ entry, labels, palette, onClose, onConfirm
   </DialogShell>;
 }
 
+// The month pill is about 31px tall; the slop reaches the 44px touch minimum without changing its size.
+const MONTH_BUTTON_HIT_SLOP = { top: 7, bottom: 7 };
+
 function MonthButton({ label, icon, trailing = false, disabled, colors, onPress, accessibilityLabel }) {
   const tint = disabled ? colors.textMuted : colors.text;
   const glyph = <Icon spec={icon} color={tint} size={14} />;
   return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel || label}
-    accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
+    accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress} hitSlop={MONTH_BUTTON_HIT_SLOP}
     style={({ pressed, hovered }) => [styles.monthButton, {
       backgroundColor: disabled ? colors.surfaceMuted : pressed || hovered ? colors.surfaceStrong : colors.surface,
     }]}>
@@ -947,7 +950,7 @@ function MonthButton({ label, icon, trailing = false, disabled, colors, onPress,
 export function HistoryFilterFab({ count = 0, label, onPress, palette, style }) {
   const copy = mergeLabels({ filters: label });
   const colors = mergePalette(palette);
-  return <Pressable accessibilityRole="button" accessibilityLabel={copy.filters} onPress={onPress}
+  return <Pressable accessibilityRole="button" accessibilityLabel={copy.filters} onPress={onPress} testID="history-filter-fab"
     style={[styles.fab, { backgroundColor: colors.accentStrong }, style]}>
     <Icon spec={actionIcons.funnel} color={colors.accentContrast} size={20} />
     {count > 0 ? <View style={[styles.fabBadge, { backgroundColor: colors.danger }]}>

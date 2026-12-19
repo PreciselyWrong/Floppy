@@ -50,6 +50,7 @@
 
     <script defer src="{% javascript_catalog_url %}"></script>
     <script defer src="{% static 'js/libraries/htmx-2.0.4.min.js' %}"></script>
+    <script defer src="{% static 'js/nav-prefetch.js' %}{% get_static_file_mtime 'js/nav-prefetch.js' %}"></script>
     <script src="{% static 'js/artwork-loading.js' %}{% get_static_file_mtime 'js/artwork-loading.js' %}"></script>
     <script>
       (function() {
@@ -346,6 +347,15 @@
                   {% include "app/icons/moon.svg" with classes="w-5 h-5" %}
                   <span>{% trans "Appearance" %}</span>
                 </a>
+                {% if user.is_authenticated and user.theme|is_basic_theme %}
+                <button type="button"
+                        onclick="floppyToggleTheme()"
+                        class="lg:hidden flex w-full items-center space-x-3 px-4 py-2 rounded-md text-sm text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover-dim)] transition-colors duration-200 cursor-pointer">
+                  {% include "app/icons/sun.svg" with classes="w-5 h-5 theme-toggle-icon-sun" %}
+                  {% include "app/icons/moon.svg" with classes="w-5 h-5 theme-toggle-icon-moon" %}
+                  <span>{% translate "Toggle theme" %}</span>
+                </button>
+                {% endif %}
                 <a href="{{ account_url }}"
                    hx-boost="true"
                    class="flex items-center space-x-3 px-4 py-2 rounded-md transition-colors duration-200 text-sm {% if request.path == account_url or request.path == notifications_url or request.path == sidebar_url or request.path == ui_preferences_url or request.path == preferences_url or request.path == home_screen_url or request.path == integrations_url or request.path == import_url or request.path == export_url or request.path == mal_export_url %}text-[var(--color-text)] bg-[var(--color-border)]{% else %}text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover-dim)]{% endif %}">
@@ -369,6 +379,62 @@
             </div>
             </div>
           </aside>
+
+          {# Phone tabs: the main destinations, with Menu opening the drawer. Hidden from lg up, where the sidebar stays in place. #}
+          {% url 'home' as home_url %}
+          {% url 'search' as search_url %}
+          {% url 'statistics' as statistics_url %}
+          {% url 'history' as history_url %}
+          <nav data-mobile-bottom-nav
+               aria-label="{% translate 'Navigation' %}"
+               hx-boost="true"
+               class="lg:hidden fixed inset-x-0 bottom-0 z-40 bg-[var(--color-sidebar)] shadow-[inset_0_1px_0_var(--color-border)] pl-[var(--safe-left)] pr-[var(--safe-right)] pb-[var(--safe-bottom)]">
+            <ul class="grid grid-cols-5 h-[var(--mobile-nav-height)]">
+              <li class="flex min-w-0">
+                <a href="{{ home_url }}"
+                   {% if request.path == home_url %}aria-current="page"{% endif %}
+                   class="flex w-full flex-col items-center justify-center gap-0.5 text-[11px] leading-none text-[var(--color-text-muted)] transition-colors duration-200 hover:text-[var(--color-text)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--color-accent) aria-[current=page]:text-(--color-accent) aria-expanded:text-(--color-accent)">
+                  {% include "app/icons/house.svg" with classes="w-6 h-6" %}
+                  <span>{% translate "Home" %}</span>
+                </a>
+              </li>
+              <li class="flex min-w-0">
+                <a href="{{ search_url }}"
+                   {% if request.path == search_url %}aria-current="page"{% endif %}
+                   class="flex w-full flex-col items-center justify-center gap-0.5 text-[11px] leading-none text-[var(--color-text-muted)] transition-colors duration-200 hover:text-[var(--color-text)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--color-accent) aria-[current=page]:text-(--color-accent) aria-expanded:text-(--color-accent)">
+                  {% include "app/icons/magnifying-glass.svg" with classes="w-6 h-6" %}
+                  <span>{% translate "Search" %}</span>
+                </a>
+              </li>
+              <li class="flex min-w-0">
+                <a href="{{ statistics_url }}"
+                   {% if request.path == statistics_url %}aria-current="page"{% endif %}
+                   class="flex w-full flex-col items-center justify-center gap-0.5 text-[11px] leading-none text-[var(--color-text-muted)] transition-colors duration-200 hover:text-[var(--color-text)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--color-accent) aria-[current=page]:text-(--color-accent) aria-expanded:text-(--color-accent)">
+                  {% include "app/icons/bars-pyramid.svg" with classes="w-6 h-6" %}
+                  <span>{% translate "Statistics" %}</span>
+                </a>
+              </li>
+              <li class="flex min-w-0">
+                <a href="{{ history_url }}"
+                   {% if request.path == history_url %}aria-current="page"{% endif %}
+                   class="flex w-full flex-col items-center justify-center gap-0.5 text-[11px] leading-none text-[var(--color-text-muted)] transition-colors duration-200 hover:text-[var(--color-text)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--color-accent) aria-[current=page]:text-(--color-accent) aria-expanded:text-(--color-accent)">
+                  {% include "app/icons/history.svg" with classes="w-6 h-6" %}
+                  <span>{% translate "History" %}</span>
+                </a>
+              </li>
+              <li class="flex min-w-0">
+                <button type="button"
+                        aria-controls="sidebar-nav"
+                        aria-expanded="false"
+                        :aria-expanded="isMobileMenuOpen.toString()"
+                        @click="window.dispatchEvent(new CustomEvent('floppy:mobile-menu', { detail: { open: !isMobileMenuOpen } }))"
+                        class="flex w-full flex-col items-center justify-center gap-0.5 text-[11px] leading-none text-[var(--color-text-muted)] transition-colors duration-200 hover:text-[var(--color-text)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--color-accent) aria-[current=page]:text-(--color-accent) aria-expanded:text-(--color-accent)">
+                  {% include "app/icons/hamburger.svg" with classes="w-6 h-6" %}
+                  <span>{% translate "Menu" %}</span>
+                </button>
+              </li>
+            </ul>
+          </nav>
         {% endif %}
 
         {# Main content #}
@@ -384,18 +450,6 @@
               {% endif %}
               {% shell_topbar_react as shell_topbar %}{% if shell_topbar.props %}{{ shell_topbar.props|json_script:shell_topbar.id }}{% endif %}<div data-shell-root data-props-id="{{ shell_topbar.id }}">
               <div class="flex items-center justify-between lg:justify-center gap-2 h-16 min-w-0">
-                {# Mobile: sidebar toggle button #}
-                {% if not public_view|default:False %}
-                  <button @click="isMobileMenuOpen = !isMobileMenuOpen"
-                          :aria-expanded="isMobileMenuOpen"
-                          aria-controls="sidebar-nav"
-                          aria-label="{% translate 'Toggle navigation menu' %}"
-                          class="lg:hidden pe-3 text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-(--color-accent) rounded-sm cursor-pointer">
-                    {% include "app/icons/hamburger.svg" with classes="w-6 h-6" %}
-
-                  </button>
-                {% endif %}
-
                 {# Search bar #}
                 {% if not public_view|default:False %}
                   <div class="relative grow min-w-0 max-w-2xl max-lg:max-w-none">
@@ -431,7 +485,7 @@
                           <button type="submit"
                                   x-ref="searchButton"
                                   aria-label="{% translate 'Search' %}"
-                                  class="absolute left-2 top-1/2 transform -translate-y-1/2 text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-(--color-accent) rounded-sm cursor-pointer">
+                                  class="touch-target absolute left-2 top-1/2 transform -translate-y-1/2 text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-(--color-accent) rounded-sm cursor-pointer">
                             {% include "app/icons/magnifying-glass.svg" with classes="w-5 h-5" %}
 
                           </button>
@@ -527,8 +581,45 @@
               </div>
             </div>
           </div>
-          <main class="flex-1 relative bg-[var(--color-page-bg)]">
-            <div class="container mx-auto max-lg:max-w-none pt-6 pb-[max(1.5rem,var(--safe-bottom))] sm:pb-[max(3rem,var(--safe-bottom))] pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:pl-[max(2rem,var(--safe-left))] sm:pr-[max(2rem,var(--safe-right))]">
+          <main class="flex-1 relative bg-[var(--color-page-bg)] max-lg:pb-[calc(var(--mobile-nav-height)+var(--safe-bottom))]">
+            <div id="nav-skeleton"
+                 class="nav-skeleton container mx-auto max-lg:max-w-none pt-6 pb-[max(1.5rem,var(--safe-bottom))] sm:pb-[max(3rem,var(--safe-bottom))] pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:pl-[max(2rem,var(--safe-left))] sm:pr-[max(2rem,var(--safe-right))]"
+                 aria-hidden="true"
+                 hidden>
+              <div data-skeleton-variant="grid" class="nav-skeleton-pane space-y-6">
+                <div class="flex items-center justify-between gap-4">
+                  <div class="nav-skeleton-block h-8 w-44"></div>
+                  <div class="nav-skeleton-block h-9 w-24"></div>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+                  <div class="nav-skeleton-block aspect-[2/3] w-full"></div>
+                  <div class="nav-skeleton-block aspect-[2/3] w-full"></div>
+                  <div class="nav-skeleton-block aspect-[2/3] w-full"></div>
+                  <div class="nav-skeleton-block aspect-[2/3] w-full"></div>
+                  <div class="nav-skeleton-block aspect-[2/3] w-full hidden md:block"></div>
+                  <div class="nav-skeleton-block aspect-[2/3] w-full hidden lg:block"></div>
+                </div>
+              </div>
+              <div data-skeleton-variant="detail" class="nav-skeleton-pane space-y-6">
+                <div class="flex flex-col sm:flex-row gap-6">
+                  <div class="nav-skeleton-block w-40 sm:w-56 aspect-[2/3] shrink-0 mx-auto sm:mx-0"></div>
+                  <div class="flex-1 space-y-3 pt-1">
+                    <div class="nav-skeleton-block h-8 w-3/4"></div>
+                    <div class="nav-skeleton-block h-4 w-1/2"></div>
+                    <div class="flex gap-2 pt-2">
+                      <div class="nav-skeleton-block h-10 w-28"></div>
+                      <div class="nav-skeleton-block h-10 w-28"></div>
+                    </div>
+                    <div class="space-y-2 pt-3">
+                      <div class="nav-skeleton-block h-4 w-full"></div>
+                      <div class="nav-skeleton-block h-4 w-11/12"></div>
+                      <div class="nav-skeleton-block h-4 w-4/5"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="nav-main-content container mx-auto max-lg:max-w-none pt-6 pb-[max(1.5rem,var(--safe-bottom))] sm:pb-[max(3rem,var(--safe-bottom))] pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:pl-[max(2rem,var(--safe-left))] sm:pr-[max(2rem,var(--safe-right))]">
               {% if request.user.is_superuser and RELEASE_TAG %}
                 {% include "users/components/update_banner.html" %}
               {% endif %}
@@ -594,7 +685,7 @@
     <aside data-pwa-install="true"
            hidden
            aria-labelledby="pwa-install-title"
-           class="fixed bottom-4 left-4 right-4 z-50 mx-auto max-w-sm rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-[var(--color-text)] shadow-2xl sm:left-auto sm:mx-0">
+           class="fixed bottom-4 max-lg:bottom-[calc(var(--mobile-nav-height)+var(--safe-bottom)+1rem)] left-4 right-4 z-50 mx-auto max-w-sm rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-[var(--color-text)] shadow-2xl sm:left-auto sm:mx-0">
       <div class="flex items-start gap-3">
         <img src="{% static 'favicon/android-chrome-192x192.png' %}"
              alt=""
@@ -715,9 +806,9 @@
       if (!window.__floppyNavProgressBound) {
         window.__floppyNavProgressBound = true;
 
-        // Wait this long before the bar appears. A fast page then causes no
-        // flash of movement, which keeps the interface calm.
-        const SHOW_DELAY_MS = 120;
+        // Wait this long before the bar/skeleton appears. A fast or prefetched
+        // page then causes no flash of movement, keeping the interface calm.
+        const SHOW_DELAY_MS = 90;
         // Keep the finished bar on screen long enough to be seen.
         const HIDE_DELAY_MS = 180;
 
@@ -736,17 +827,24 @@
           );
         }
 
-        function show() {
+        function show(path) {
           const element = root();
-          if (!element) return;
-          clearTimeout(hideTimer);
-          element.classList.remove("is-complete");
-          element.classList.add("is-active");
+          if (element) {
+            clearTimeout(hideTimer);
+            element.classList.remove("is-complete");
+            element.classList.add("is-active");
+          }
           const live = status();
           if (live) live.textContent = gettext("Loading page");
+          if (window.__floppyNavPrefetch && window.__floppyNavPrefetch.showSkeleton) {
+            window.__floppyNavPrefetch.showSkeleton(path);
+          }
         }
 
         function hide() {
+          if (window.__floppyNavPrefetch && window.__floppyNavPrefetch.hideSkeleton) {
+            window.__floppyNavPrefetch.hideSkeleton();
+          }
           const element = root();
           if (!element) return;
           element.classList.add("is-complete");
@@ -771,9 +869,10 @@
             }
           }
           activeRequest = evt.detail.xhr;
+          const targetPath = evt.detail.requestConfig && evt.detail.requestConfig.path;
 
           clearTimeout(showTimer);
-          showTimer = setTimeout(show, SHOW_DELAY_MS);
+          showTimer = setTimeout(() => show(targetPath), SHOW_DELAY_MS);
         });
 
         function settle(evt) {
@@ -785,6 +884,9 @@
           }
           activeRequest = null;
           clearTimeout(showTimer);
+          if (window.__floppyNavPrefetch && window.__floppyNavPrefetch.hideSkeleton) {
+            window.__floppyNavPrefetch.hideSkeleton();
+          }
           const element = root();
           if (element && element.classList.contains("is-active")) {
             hide();
@@ -858,6 +960,8 @@
       }
     </script>
     <script src="{% static 'js/mediaStatusDateHandler.js' %}{% get_static_file_mtime 'js/mediaStatusDateHandler.js' %}"></script>
+    {# Parser-blocking like mediaStatusDateHandler.js: it must register alpine:init before the deferred Alpine starts. #}
+    <script src="{% static 'js/detailStatusMenu.js' %}{% get_static_file_mtime 'js/detailStatusMenu.js' %}"></script>
     <script src="{% static 'js/calendar.js' %}{% get_static_file_mtime 'js/calendar.js' %}"></script>
     <script src="{% static 'js/dateTimePicker.js' %}{% get_static_file_mtime 'js/dateTimePicker.js' %}"></script>
     <script src="{% static 'js/sessionHistory.js' %}{% get_static_file_mtime 'js/sessionHistory.js' %}"></script>

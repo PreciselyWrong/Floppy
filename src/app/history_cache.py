@@ -147,7 +147,12 @@ from app.models import (
     Status,
     Track,
 )
-from app.play_duration import boardgame_recorded_minutes, elapsed_minutes, play_minutes
+from app.play_duration import (
+    boardgame_recorded_minutes,
+    elapsed_minutes,
+    has_dated_span,
+    play_minutes,
+)
 from app.services.identity_watches import include_episode_addresses
 
 logger = logging.getLogger(__name__)
@@ -991,7 +996,7 @@ def _build_game_entries(
                 } & set(genre_filters):
                     continue
                 total_minutes = play_minutes(game.start_date, game.end_date, game.progress)
-                if total_minutes <= 0:
+                if total_minutes <= 0 and not has_dated_span(game.start_date, game.end_date):
                     continue
                 start_dt = game.start_date or game.end_date or game.created_at
                 end_dt = game.end_date or game.start_date or game.created_at
@@ -1058,7 +1063,7 @@ def _build_game_entries(
                 recorded_minutes = boardgame_recorded_minutes(
                     boardgame.item.runtime_minutes, total_plays
                 )
-                if total_plays <= 0 and not elapsed_minutes(boardgame.start_date, boardgame.end_date):
+                if total_plays <= 0 and not has_dated_span(boardgame.start_date, boardgame.end_date):
                     continue
                 start_dt = (
                     boardgame.start_date or boardgame.end_date or boardgame.created_at

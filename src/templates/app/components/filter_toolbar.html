@@ -70,7 +70,7 @@
 
     <!-- Sort by -->
     <div class="relative filter-control" x-data="{ open: false }">
-      <button class="flex items-center px-2 py-2 rounded-md text-[var(--color-text-secondary)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
+      <button class="relative touch-target flex items-center px-2 py-2 max-lg:min-h-11 rounded-md text-[var(--color-text-secondary)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
               @click="open = !open"
               type="button">
         <span x-text="sortLabels[sort] || sort"></span>

@@ -52,6 +52,7 @@ function dateTimePalette(palette) {
     textSecondary: palette.textSecondary,
     textMuted: palette.textMuted,
     surface: palette.surface,
+    menuSurface: palette.menuSurface,
     surfaceStrong: palette.surfaceStrong,
     surfaceMuted: palette.surfaceMuted,
     border: palette.border,

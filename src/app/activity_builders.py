@@ -6,7 +6,7 @@ from django.core.paginator import EmptyPage, Paginator
 from app import helpers
 from app import statistics as stats
 from app.models import BasicMedia, MediaTypes, Sources, Status
-from app.play_duration import boardgame_recorded_minutes, play_minutes
+from app.play_duration import boardgame_recorded_minutes, has_dated_span, play_minutes
 from app.services import game_lengths as game_length_services
 
 logger = logging.getLogger(__name__)
@@ -291,7 +291,7 @@ def _build_detail_activity_state(
                     entry_minutes = play_minutes(
                         entry.start_date, entry.end_date, entry.progress
                     )
-                    if entry_minutes <= 0:
+                    if entry_minutes <= 0 and not has_dated_span(entry.start_date, entry.end_date):
                         continue
                     total_minutes_for_avg += entry_minutes
                     days_played.update(stats._get_entry_play_dates(entry))

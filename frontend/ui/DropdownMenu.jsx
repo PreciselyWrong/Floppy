@@ -52,7 +52,7 @@ function DropdownMenuContent({ onClose, children, palette, closeLabel, anchor, e
       <Pressable accessibilityRole="button" accessibilityLabel={closeLabel} onPress={onClose}
         style={[StyleSheet.absoluteFill, dropdown ? null : { backgroundColor: palette.overlay }]} />
       <Animated.View accessibilityViewIsModal style={[styles.menu, dropdown && [styles.popover, placement], {
-        width: menuWidth, maxHeight: room, backgroundColor: dropdown ? palette.surface : palette.surfaceStrong,
+        width: menuWidth, maxHeight: room, backgroundColor: dropdown ? palette.menuSurface || palette.surface : palette.surfaceStrong,
         borderColor: palette.border,
       }]}>{children}</Animated.View>
     </Animated.View>;

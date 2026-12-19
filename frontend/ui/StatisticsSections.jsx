@@ -278,6 +278,21 @@ export function StatisticsTalentSection({
 
 // Video games are the one type with charts of their own; every other
 // per-type figure lives in the rankings and insight sheets.
+// Count rows such as the book length, format and series breakdowns.
+function OverviewPanel({ panel, palette }) {
+  const items = panel.items || [];
+  return <View testID="statistics-overview-panel" style={[styles.overviewPanel, { backgroundColor: palette.surfaceStrong, borderRadius: palette.radius }]}>
+    <Text style={[styles.overviewPanelTitle, { color: palette.textSecondary }]}>{panel.title}</Text>
+    <ScrollView style={styles.overviewPanelScroll} showsVerticalScrollIndicator={false}>
+      {items.map((item, index) => <View key={`${item.key || item.title}:${index}`} style={styles.overviewPanelRow}
+        accessible accessibilityLabel={`${item.title} ${item.subtitle || item.value || ''}`.trim()}>
+        <Text numberOfLines={1} style={[styles.overviewPanelRowTitle, { color: palette.text }]}>{item.title}</Text>
+        <Text numberOfLines={1} style={[styles.overviewPanelRowValue, { color: palette.textMuted }]}>{item.subtitle || item.value}</Text>
+      </View>)}
+    </ScrollView>
+  </View>;
+}
+
 export function StatisticsMediaTypeOverview({
   model = {},
   labels,
@@ -288,7 +303,10 @@ export function StatisticsMediaTypeOverview({
   const colors = mergePalette(palette);
   const { width } = useWindowDimensions();
   const charts = (model.charts || []).filter(chart => (chart.labels || []).length);
-  if (!charts.length) return null;
+  const facts = model.facts || [];
+  const panels = (model.panels || []).filter(panel => (panel.items || []).length);
+  if (!charts.length && !facts.length && !panels.length) return null;
+  const stacked = width < 768;
   return <View style={[styles.overviewCard, !bare && {
     backgroundColor: colors.surface,
     borderRadius: colors.radius,
@@ -298,13 +316,28 @@ export function StatisticsMediaTypeOverview({
       <Text style={[styles.overviewEyebrow, { color: colors.textMuted }]}>{model.typeLabel}</Text>
       <Title size="bar" color={colors.text} style={styles.overviewHeading}>{model.title || copy.overviewTitle}</Title>
       {model.rangeLabel ? <Text style={[styles.overviewRange, { color: colors.textMuted }]}>{model.rangeLabel}</Text> : null}
+      {model.note ? <Text style={[styles.overviewRange, { color: colors.textMuted }]}>{model.note}</Text> : null}
     </View>
     <View style={styles.overviewBody}>
-      {charts.map(chart => <View key={chart.key || chart.title}
-        style={[styles.overviewChartPanel, { backgroundColor: colors.surfaceStrong, borderRadius: colors.radius }]}>
-        <Text style={[styles.overviewPanelTitle, { color: colors.textSecondary }]}>{chart.title}</Text>
-        <StatisticsHoursChart chart={chart} labels={labels} palette={colors} flat />
-      </View>)}
+        {facts.length ? <View style={[styles.factGrid, stacked && styles.factGridStacked]}>
+          {facts.map(fact => <View key={fact.key || fact.label}
+            accessible accessibilityLabel={`${fact.label}: ${fact.value}`}
+            style={[styles.factCard, stacked && styles.factCardStacked, { backgroundColor: colors.surfaceStrong, borderRadius: colors.radius }]}>
+            <Text style={[styles.factLabel, { color: colors.textSecondary }]}>{fact.label}</Text>
+            <Text style={[styles.factValue, { color: colors.text }]}>{fact.value}</Text>
+            {fact.copy ? <Text style={[styles.factCopy, { color: colors.textMuted }]}>{fact.copy}</Text> : null}
+          </View>)}
+        </View> : null}
+        {charts.map(chart => <View key={chart.key || chart.title}
+          style={[styles.overviewChartPanel, { backgroundColor: colors.surfaceStrong, borderRadius: colors.radius }]}>
+          <Text style={[styles.overviewPanelTitle, { color: colors.textSecondary }]}>{chart.title}</Text>
+          <StatisticsHoursChart chart={chart} labels={labels} palette={colors} flat />
+        </View>)}
+        {panels.length ? <View style={[styles.panelGrid, stacked && styles.panelGridStacked]}>
+          {panels.map(panel => <View key={panel.key || panel.title} style={[styles.panelCell, stacked && styles.panelCellStacked]}>
+            <OverviewPanel panel={panel} palette={colors} />
+          </View>)}
+        </View> : null}
     </View>
   </View>;
 }
@@ -395,9 +428,10 @@ const styles = StyleSheet.create({
   overviewHeading: { lineHeight: 32 },
   overviewRange: { fontSize: 14, lineHeight: 20 },
   overviewBody: { gap: 16 },
-  factGrid: { flexDirection: 'row', gap: 16 },
-  factGridStacked: { flexDirection: 'column' },
+  factGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 16 },
+  factGridStacked: { gap: 12 },
   factCard: { flexGrow: 1, flexBasis: 180, padding: 12, gap: 2 },
+  factCardStacked: { flexBasis: '45%', minWidth: 140 },
   factLabel: { fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.6 },
   factValue: { fontSize: 20, fontWeight: '700' },
   factCopy: { fontSize: 12 },
@@ -414,6 +448,9 @@ const styles = StyleSheet.create({
   overviewPanelEmpty: { alignItems: 'center', justifyContent: 'center', paddingVertical: 32 },
   overviewPanelEmptyText: { fontSize: 14, lineHeight: 20 },
   overviewPanelScroll: { maxHeight: 240 },
+  overviewPanelRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingVertical: 6 },
+  overviewPanelRowTitle: { flexShrink: 1, fontSize: 14, lineHeight: 20 },
+  overviewPanelRowValue: { fontSize: 14, lineHeight: 20 },
   panelGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, alignItems: 'stretch' },
   panelGridStacked: { flexDirection: 'column' },
   panelCell: { flexGrow: 1, flexBasis: '45%', minWidth: 240 },

@@ -20,6 +20,7 @@ class CardSurface:
     show_next_event_subtitle: bool = False
     show_episode_identity: bool = False
     show_episode_queue: bool = False
+    show_series_position: bool = False
     hover_action_mode: str = "standard"
     is_recommend_mode: bool = False
     rating_read_only: bool = False
@@ -32,7 +33,8 @@ class CardSurface:
 SURFACES = {
     "library": CardSurface(react_card=True),
     "collection": CardSurface(react_card=True),
-    "related": CardSurface(react_card=True),
+    # A detail page's series row numbers each book on its cover.
+    "related": CardSurface(show_series_position=True, react_card=True),
     "seasons": CardSurface(react_card=True),
     "list_recommendations": CardSurface(react_card=True),
     # Upcoming shelves lead with the next release instead of the status.

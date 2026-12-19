@@ -136,6 +136,11 @@ function NextEpisodeChip({ chip, labels }) {
 const chipCorners = { 'top-left': 'top-2 left-2', 'top-right': 'top-2 right-2', 'bottom-left': 'bottom-2 left-2', 'bottom-right': 'bottom-2 right-2' };
 
 function CornerChip({ chip, labels }) {
+  if (chip.kind === 'series-position') {
+    // The number is the visible text; the label names it for screen readers ("Book 3 in series").
+    // z-20 keeps it above the related card's title band (z-10).
+    return <span role="img" aria-label={chip.title} className={`absolute ${chipCorners[chip.position] || chipCorners['top-right']} z-20 rounded-md bg-gray-900/90 px-2 py-1 text-xs font-semibold text-white shadow-md`}>{chip.text}</span>;
+  }
   if (chip.kind === 'text') {
     // An icon chip sits above the card's text and scrim (z-20); with no text it is the round badge.
     const badge = chip.icon && !chip.text;

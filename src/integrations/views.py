@@ -66,6 +66,7 @@ from integrations.imports.audiobookshelf import (
     AudiobookshelfClient,
 )
 from integrations.imports.bookorbit import BookOrbitClient
+from integrations.imports.calibreweb import CalibreWebClient, kobo_token_from_input
 from integrations.imports.kapowarr import KapowarrClient
 from integrations.imports.kavita import KavitaClient
 from integrations.imports.komga import KomgaClient
@@ -126,6 +127,7 @@ from integrations.match_corrections import (
 from integrations.models import (
     AudiobookshelfAccount,
     BookOrbitAccount,
+    CalibreWebAccount,
     CollectionSourceState,
     ExternalReference,
     ExternalReferenceReviewStatus,
@@ -2833,6 +2835,80 @@ def import_bookorbit(request):
 
 
 @require_POST
+def calibreweb_connect(request):
+    """Connect Calibre-Web using its server URL, username, and password."""
+    base_url = request.POST.get("base_url", "").strip()
+    username = request.POST.get("username", "").strip()
+    password = request.POST.get("password", "").strip()
+
+    if not base_url or not username or not password:
+        messages.error(
+            request, "Calibre-Web server URL, username, and password are required."
+        )
+        return _integration_redirect(request)
+
+    try:
+        CalibreWebClient(base_url, username, password).healthcheck()
+    except Exception as exc:
+        messages.error(request, f"Failed to connect to Calibre-Web: {exc}")
+        return _integration_redirect(request)
+
+    interval = _sync_interval(request, CalibreWebAccount)
+    sync_back_raw = request.POST.get("sync_to_calibreweb", "on")
+    sync_to_calibreweb = str(sync_back_raw).strip().lower() not in {
+        "0",
+        "false",
+        "off",
+        "no",
+    }
+
+    kobo_token = kobo_token_from_input(request.POST.get("kobo_token", ""))
+
+    def _connect():
+        defaults = {
+            "base_url": base_url,
+            "username": username,
+            "api_key": helpers.encrypt(password),
+            "sync_interval_minutes": interval,
+            "sync_to_calibreweb": sync_to_calibreweb,
+            "connection_broken": False,
+            "last_error_message": "",
+        }
+        if kobo_token:
+            # A blank field on reconnect keeps the saved token.
+            defaults["kobo_token"] = helpers.encrypt(kobo_token)
+        CalibreWebAccount.objects.update_or_create(
+            user=request.user,
+            defaults=defaults,
+        )
+        _ensure_recurring_import_schedule(request.user, "Calibre-Web", interval)
+
+    _run_with_lock_retry("connect Calibre-Web", _connect)
+    if (
+        _queue_task_or_message(
+            request, tasks.import_calibreweb, user_id=request.user.id, mode="new"
+        )
+        is not False
+    ):
+        messages.success(request, "Connected Calibre-Web. Initial import queued.")
+    return _integration_redirect(request, connected_slug="calibreweb")
+
+
+@require_POST
+def calibreweb_disconnect(request):
+    """Disconnect Calibre-Web."""
+    return _reading_server_disconnect(request, "Calibre-Web", CalibreWebAccount)
+
+
+@require_POST
+def import_calibreweb(request):
+    """Queue a Calibre-Web sync now."""
+    return _reading_server_sync_now(
+        request, "Calibre-Web", "calibreweb_account", tasks.import_calibreweb
+    )
+
+
+@require_POST
 def komga_connect(request):
     """Connect Komga using its server URL and an API key."""
     return _reading_server_connect(
@@ -5145,6 +5221,102 @@ def match_fix(request, item_id):
         "reference_count": len(_match_reference_ids(request.user, source_item)),
     }
     return render(request, "integrations/match_fix.html", context)
+
+
+@login_required
+def match_reference_fix(request, reference_id):
+    """Search and assign a TMDB title to an unmatched external reference."""
+    reference = get_object_or_404(
+        ExternalReference,
+        pk=reference_id,
+        user=request.user,
+    )
+    if reference.media_type == MediaTypes.MOVIE.value:
+        search_media_type = MediaTypes.MOVIE.value
+    elif reference.media_type in (MediaTypes.TV.value, MediaTypes.EPISODE.value):
+        search_media_type = MediaTypes.TV.value
+    else:
+        from django.http import Http404
+
+        raise Http404
+
+    provider = Sources.TMDB.value
+    provider_label = metadata_resolution.metadata_provider_label(provider)
+    metadata = reference.metadata or {}
+    default_query = str(
+        metadata.get("series_title") or metadata.get("title") or "",
+    ).strip()
+    query = request.GET.get("q", "").strip()
+    candidates = []
+    if query:
+        try:
+            candidates = services.search(
+                search_media_type,
+                query,
+                1,
+                source=provider,
+                user=request.user,
+            ).get("results", [])
+        except services.ProviderAPIError as error:
+            messages.error(
+                request,
+                gettext("Could not search %(provider)s: %(error)s")
+                % {"provider": provider_label, "error": error},
+            )
+
+    candidate_rows = _match_candidate_rows(candidates)
+
+    if request.method == "POST":
+        chosen = next(
+            (
+                row
+                for row in candidate_rows
+                if row["media_id"] == request.POST.get("destination_media_id")
+            ),
+            None,
+        )
+        destination = (
+            _match_destination_from_result(
+                chosen["result"],
+                search_media_type,
+                provider,
+            )
+            if chosen
+            else None
+        )
+        if destination is None:
+            messages.error(
+                request,
+                gettext("Choose a valid same-type destination."),
+            )
+        else:
+            reference.corrected_item = destination
+            reference.review_status = ExternalReferenceReviewStatus.CORRECTED.value
+            reference.decision_note = request.POST.get("note", "")[:500]
+            reference.save(
+                update_fields=[
+                    "corrected_item",
+                    "review_status",
+                    "decision_note",
+                    "updated_at",
+                ],
+            )
+            messages.success(
+                request,
+                gettext("Match saved. Future imports will use %(title)s.")
+                % {"title": destination.title},
+            )
+            return redirect("provider_activity")
+
+    context = {
+        "reference": reference,
+        "search_media_type": search_media_type,
+        "query": query or default_query,
+        "searched": bool(query),
+        "candidates": candidate_rows,
+        "provider_label": provider_label,
+    }
+    return render(request, "integrations/match_reference_fix.html", context)
 
 
 @login_required
