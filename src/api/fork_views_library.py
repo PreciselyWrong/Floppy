@@ -23,6 +23,7 @@ from app import bulk_action_views
 from app.collection_views import (
     _SEASON_OR_SHOW_MEDIA_TYPES,
     _expand_collection_entry_to_episodes,
+    uncollected_items,
 )
 from app.filter_bar import title_filter_modes
 from app.library_query import LibraryQueryExecutor
@@ -89,6 +90,7 @@ class LibraryFilterOptionsSerializer(serializers.Serializer):
     countries = serializers.ListField(child=serializers.DictField())
     platforms = serializers.ListField(child=serializers.DictField())
     formats = serializers.ListField(child=serializers.DictField())
+    video_formats = serializers.ListField(child=serializers.DictField())
     authors = serializers.ListField(child=serializers.DictField())
     providers = serializers.ListField(child=serializers.DictField())
     media_statuses = serializers.ListField(child=serializers.DictField())
@@ -97,6 +99,7 @@ class LibraryFilterOptionsSerializer(serializers.Serializer):
     show_countries = serializers.BooleanField()
     show_platforms = serializers.BooleanField()
     show_formats = serializers.BooleanField()
+    show_video_formats = serializers.BooleanField()
     show_authors = serializers.BooleanField()
     author_is_channel = serializers.BooleanField()
     title_modes = serializers.ListField(child=serializers.DictField())
@@ -212,6 +215,7 @@ class LibraryFilterOptionsView(drf_views.APIView):
             progress="all",
             author="",
             format="",
+            video_format="",
             provider="",
             platforms=() if media_type == MediaTypes.GAME.value else filters.platforms,
             tags=(),
@@ -281,6 +285,7 @@ class LibraryFilterOptionsView(drf_views.APIView):
             "countries": data["countries"],
             "platforms": data["platforms"],
             "formats": data["formats"],
+            "video_formats": data.get("video_formats", []),
             "authors": data["authors"],
             "providers": providers if has_providers else [],
             "media_statuses": data["media_statuses"],
@@ -289,6 +294,7 @@ class LibraryFilterOptionsView(drf_views.APIView):
             "show_countries": media_type in TEXT_FILTER_TYPES,
             "show_platforms": media_type == MediaTypes.GAME.value,
             "show_formats": media_type in AUTHOR_MEDIA_TYPES,
+            "show_video_formats": media_type == MediaTypes.VIDEO.value,
             "show_authors": media_type in AUTHOR_FILTER_MEDIA_TYPES,
             "author_is_channel": media_type == MediaTypes.VIDEO.value,
             "title_modes": title_filter_modes() if media_type == MediaTypes.VIDEO.value else [],
@@ -321,11 +327,16 @@ class LibraryItemIdsView(drf_views.APIView):
                 {"detail": f"Invalid {exc.parameter}: {exc.message}"},
                 status=HTTP.BAD_REQUEST,
             )
+        if filters.separate_entries:
+            from app.media_list_entry_grouping import preference_field
+
+            if not preference_field(media_type):
+                return Response({"detail": "This media type does not support separate entries"}, status=HTTP.BAD_REQUEST)
         engine = LibraryQueryExecutor(
             request.user,
             from_media_list_filters(filters, media_list_media_types(filters, media_type)),
         )
-        return Response({"item_ids": sorted(engine.ids())}, status=HTTP.OK)
+        return Response({"item_ids": engine.bulk_item_ids(separate=filters.separate_entries)}, status=HTTP.OK)
 
 
 def _call_web_view(view, request, data, *args):
@@ -521,17 +532,16 @@ class LibraryBulkCollectionView(drf_views.APIView):
             return Response({"detail": f"Select up to {MAX_BULK_COLLECTION_ITEMS} item ids."}, status=HTTP.BAD_REQUEST)
 
         ids = [int(value) for value in item_ids]
-        items_by_id = Item.objects.in_bulk(ids)
+        items_by_id = Item.objects.select_related("floppy_identity").in_bulk(ids)
         ordinary_items = [
             item for item_id, item in items_by_id.items()
             if item_id in ids and item.media_type not in _SEASON_OR_SHOW_MEDIA_TYPES
         ]
         result = {"created": 0, "already_present": 0, "skipped": len(ids) - len(items_by_id)}
-        existing_ids = set(CollectionEntry.objects.filter(
-            user=request.user, item_id__in=[item.id for item in ordinary_items],
-        ).values_list("item_id", flat=True))
-        to_create = [CollectionEntry(user=request.user, item=item)
-            for item in ordinary_items if item.id not in existing_ids]
+        to_create = [
+            CollectionEntry(user=request.user, item=item)
+            for item in uncollected_items(request.user, ordinary_items)
+        ]
         if to_create:
             CollectionEntry.objects.bulk_create(to_create)
         result["created"] += len(to_create)

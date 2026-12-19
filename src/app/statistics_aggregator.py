@@ -664,6 +664,7 @@ def _build_platform_breakdown(game_data, collection_platform_map, item_info_map)
         platform["contributors"] = [
             {
                 "title": item["title"],
+                "item_id": item_id,
                 "image": item.get("image", ""),
                 "href": app_tags.media_url({**item, "media_type": MediaTypes.GAME.value}),
                 "minutes": played_hours * 60,
@@ -1058,6 +1059,47 @@ def _merge_top_played_entry(top_played_by_type, media_type, item_id, entry):
         aggregate["activity_dt"] = activity_dt
         if entry.get("media_id"):
             aggregate["media_id"] = entry.get("media_id")
+
+
+def _group_catalog_statistics(acc, user, pass_memo):
+    from app.services.floppy_identity import item_group_keys
+
+    kinds = (
+        MediaTypes.MOVIE.value,
+        MediaTypes.TV.value,
+        MediaTypes.SEASON.value,
+        MediaTypes.EPISODE.value,
+        MediaTypes.ANIME.value,
+    )
+    tables = (
+        (acc.items_by_type, _merge_item_meta),
+        (acc.top_played_by_type, _merge_top_played_entry),
+    )
+    ids = {
+        pk for table, _merge in tables for kind in kinds for pk in table.get(kind, {})
+    }
+    if len(ids) <= 1:
+        return
+
+    groups = pass_memo.setdefault(("catalog_item_groups", user.pk), {})
+    pending = sorted(ids - groups.keys())
+    groups.update(dict.fromkeys(pending))
+    groups.update(item_group_keys(
+        user, Item.objects.filter(floppy_identity__has_relationships=True), pending,
+    ))
+    for table, merge in tables:
+        for kind in kinds:
+            entries = table.get(kind, {})
+            representatives = {}
+            aliases = {}
+            for pk in sorted(entries):
+                if group := groups.get(pk):
+                    aliases[pk] = representatives.setdefault(group, pk)
+            if not any(pk != representative for pk, representative in aliases.items()):
+                continue
+            table[kind] = {}
+            for pk, entry in entries.items():
+                merge(table, kind, aliases.get(pk, pk), entry)
 
 
 _MUSIC_FILL_FIELDS = (
@@ -1559,6 +1601,7 @@ def _build_scores_and_top_rated(acc, distribution_types, score_scale_max, row_me
     """
     items_by_type = acc.items_by_type
     score_distribution = {}
+    score_totals = {}
     total_scored = 0
     total_score_sum = 0
     top_rated_heap = []
@@ -1571,6 +1614,7 @@ def _build_scores_and_top_rated(acc, distribution_types, score_scale_max, row_me
         if not items:
             continue
         score_counts = dict.fromkeys(score_range, 0)
+        sum_before, count_before = total_score_sum, total_scored
         type_heap = []
         type_counter = itertools.count()
         for meta in items.values():
@@ -1605,6 +1649,7 @@ def _build_scores_and_top_rated(acc, distribution_types, score_scale_max, row_me
             else:
                 heapq.heappushpop(type_heap, (score_value, next(type_counter), meta))
         score_distribution[media_type] = score_counts
+        score_totals[media_type] = (total_score_sum - sum_before, total_scored - count_before)
         top_rated_by_type[media_type] = [
             meta for _, _, meta in sorted(type_heap, key=lambda x: (-x[0], x[1]))
         ]
@@ -1690,6 +1735,8 @@ def _build_scores_and_top_rated(acc, distribution_types, score_scale_max, row_me
                     score_distribution[media_type][score] for score in score_range
                 ],
                 "background_color": config.get_stats_color(media_type),
+                "score_sum": round(score_totals[media_type][0], 4),
+                "score_count": score_totals[media_type][1],
             }
             for media_type in score_distribution
         ],
@@ -2810,13 +2857,19 @@ def _build_summary_stats_by_type(
     day_list_iso = {day.isoformat() for day in day_list}
 
     all_total_minutes = sum(acc.minutes_by_type.values())
+    # Completion divides by the titles the status counts were taken from. TV
+    # folds its seasons into those counts, so a show count alone reads over 100%.
+    status_totals = {
+        media_type: sum(counts.values())
+        for media_type, counts in status_distribution.items()
+    }
     activity_stats = activity_data["stats"]
 
     # "all" bucket mirrors the already-computed activity_data.stats values
     summary_stats_by_type = {
         "all": {
             "completed": status_distribution_payload["total_completed"],
-            "total": media_count.get("total", 0),
+            "total": sum(status_totals.values()),
             "total_minutes": all_total_minutes,
             "average_score": average_score,
             "has_score": bool(total_scored),
@@ -2848,7 +2901,7 @@ def _build_summary_stats_by_type(
             "completed": status_distribution.get(media_type, {}).get(
                 Status.COMPLETED.value, 0
             ),
-            "total": media_count.get(media_type, 0),
+            "total": status_totals.get(media_type, media_count.get(media_type, 0)),
             "total_minutes": acc.minutes_by_type.get(media_type, 0),
             "average_score": average_score_by_type.get(media_type),
             "has_score": average_score_by_type.get(media_type) is not None,
@@ -3151,6 +3204,7 @@ def _aggregate_statistics_from_days(
     _merge_album_trackers(
         acc, user, active_types, start_date, end_date, is_all_time_query
     )
+    _group_catalog_statistics(acc, user, pass_memo)
     clock.mark("undated")
 
     media_count, distribution_types, status_distribution, status_payload = (
@@ -3245,7 +3299,12 @@ def _aggregate_statistics_from_days(
     highlight_artwork = _highlight_artwork(acc, genre_consumption)
     clock.mark("highlight_artwork")
     rankings = build_statistics_rankings(
-        acc, user, game_consumption["platform_breakdown"], start_date, end_date,
+        acc,
+        user,
+        game_consumption["platform_breakdown"],
+        start_date,
+        end_date,
+        reading,
     )
     clock.mark("rankings")
 

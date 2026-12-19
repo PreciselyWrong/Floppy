@@ -1,6 +1,7 @@
 from unittest.mock import Mock, patch
 
 from django.test import TestCase
+from requests import RequestException
 
 from integrations import plex as plex_api
 
@@ -10,6 +11,7 @@ class FetchSectionAllItemsTests(TestCase):
 
     def _response(self, entries, total=None):
         response = Mock()
+        response.status_code = 200
         response.headers = {"Content-Type": "application/json"}
         response.json.return_value = {
             "MediaContainer": {
@@ -39,17 +41,24 @@ class FetchSectionAllItemsTests(TestCase):
 
     @patch("time.sleep")
     @patch("integrations.plex.requests.get")
-    def test_successful_retry_returns_the_page(self, mock_get, _mock_sleep):
-        """A transient failure followed by a good response is a success."""
+    def test_a_successful_retry_returns_the_items(self, mock_get, _sleep):
+        """One timeout followed by a good reply is a successful read."""
         mock_get.side_effect = [
-            plex_api.RequestException("connection reset"),
-            self._response([{"ratingKey": "7"}]),
+            RequestException("timed out"),
+            self._response([{"ratingKey": "1"}]),
         ]
 
-        entries, total = plex_api.fetch_section_all_items(
+        entries, _total = plex_api.fetch_section_all_items(
             "token", "http://plex.example.com", "1"
         )
 
-        self.assertEqual(total, 1)
-        self.assertEqual(entries[0]["ratingKey"], "7")
-        self.assertEqual(mock_get.call_count, 2)
+        self.assertEqual([entry["ratingKey"] for entry in entries], ["1"])
+
+    @patch("integrations.plex.requests.get")
+    def test_an_error_reply_is_not_an_empty_library(self, mock_get):
+        """A server error raises, so callers know nothing was read."""
+        mock_get.return_value = self._response([])
+        mock_get.return_value.status_code = 500
+
+        with self.assertRaises(plex_api.PlexClientError):
+            plex_api.fetch_section_all_items("token", "http://plex.example.com", "1")

@@ -6,7 +6,11 @@ from typing import Any, NamedTuple
 
 from floppy_mcp.http_manifest import MCP_HTTP_MANIFEST
 
-from api.contract_serializers import DetailErrorSerializer, InfoResponseSerializer
+from api.contract_serializers import (
+    DetailErrorSerializer,
+    EpisodeWatchRequestSerializer,
+    InfoResponseSerializer,
+)
 
 SCHEMA_REGENERATION_COMMAND = (
     "SECRET=test-only uv run --no-sync python src/manage.py spectacular "
@@ -25,12 +29,43 @@ VERIFIED_OPERATIONS = frozenset(
         ("/apis/listenbrainz/1/stats/user/{username}/recordings/", "GET"),
         ("/apis/listenbrainz/1/stats/user/{username}/genre-activity/", "GET"),
         ("/apis/listenbrainz/1/validate-token/", "GET"),
+        ("/api/v1/floppy/{kind}/{public_id}/", "GET"),
+        ("/api/v1/floppy/{kind}/{public_id}/fields/{field}/", "PUT"),
+        ("/api/v1/floppy/{kind}/{public_id}/fields/{field}/", "DELETE"),
+        ("/api/v1/user/metadata-preferences/", "GET"),
+        ("/api/v1/user/metadata-preferences/", "PATCH"),
+        ("/api/v1/media/{media_type}/{source}/{media_id}/metadata/", "GET"),
+        ("/api/v1/media/{media_type}/{source}/{media_id}/{season_number}/metadata/", "GET"),
+        ("/api/v1/media/{media_type}/{source}/{media_id}/{season_number}/{episode_number}/metadata/", "GET"),
+        ("/api/v1/metadata/items/{item_id}/", "GET"),
+        ("/api/v1/floppy/{kind}/{public_id}/link/", "POST"),
+        ("/api/v1/floppy/{kind}/{public_id}/unlink/", "POST"),
+        ("/api/v1/floppy/{kind}/{public_id}/watch/", "POST"),
+        ("/api/v1/floppy/{kind}/{public_id}/watch/{play_type}/{play_id}/", "PATCH"),
+        ("/api/v1/floppy/{kind}/{public_id}/watch/{play_type}/{play_id}/", "DELETE"),
+        ("/api/v1/history/sessions/", "GET"),
+        ("/api/v1/history/days/{day_key}/", "GET"),
+        ("/api/v1/history/entries/{media_type}/{instance_id}/", "PATCH"),
+        ("/api/v1/history/entries/{media_type}/{instance_id}/", "DELETE"),
+        ("/api/v1/playback/progress/", "GET"),
+        ("/api/v1/playback/progress/", "PUT"),
+        ("/api/v1/playback/progress/", "DELETE"),
+        ("/api/v1/playback/now-playing/", "GET"),
+        ("/api/v1/scrobble/", "POST"),
         ("/api/v1/sync/bootstrap/", "POST"),
         ("/api/v1/sync/snapshot/", "GET"),
         ("/api/v1/sync/changes/", "GET"),
         ("/api/v1/sync/progress-changes/", "GET"),
+        ("/api/v1/media/{media_type}/{source}/{media_id}/history/", "GET"),
+        ("/api/v1/media/{media_type}/{source}/{media_id}/history/{consumption_id}/", "GET"),
+        ("/api/v1/media/{media_type}/{source}/{media_id}/history/{consumption_id}/", "DELETE"),
         ("/api/v1/media/{media_type}/{source}/{media_id}/detail/", "GET"),
         ("/api/v1/media/{media_type}/{source}/{media_id}/detail/gallery/", "GET"),
+        ("/api/v1/media/{media_type}/{source}/{media_id}/rewatch/", "GET"),
+        ("/api/v1/media/{media_type}/{source}/{media_id}/rewatch/", "POST"),
+        ("/api/v1/media/{media_type}/{source}/{media_id}/{season_number}/rewatch/", "GET"),
+        ("/api/v1/media/{media_type}/{source}/{media_id}/{season_number}/rewatch/", "POST"),
+        ("/api/v1/statistics/refresh/", "GET"),
     }
 )
 
@@ -90,8 +125,26 @@ signed-in, non-public TV detail views.
 The `can_request_seerr` capability reports whether a private TMDB movie or TV
 detail has a configured Seerr connection; it does not contact Seerr or expose
 connection credentials. Clients fetch the current request state on demand.
+`can_watchlist_plex` likewise reports a connected Plex account on a route Plex
+can match; `/api/v1/media/{media_type}/{source}/{media_id}/plex-watchlist/`
+reads the watchlist state and a POST toggles it.
 The companion `GET /api/v1/media/{media_type}/{source}/{media_id}/detail/gallery/`
 resolves the deferred title logo, backdrop, gallery photos and trailer.
+
+## Rewatches
+
+`GET /api/v1/media/{media_type}/{source}/{media_id}/rewatch/` (and the
+`{season_number}` variant) returns the current rewatch state of a tracked
+show or season: `active`, `kind` (`explicit` for a pass opened with the
+start action, `inferred` for a replay recognised from repeat plays, or
+null), `started_at`, `run_key`, the seasons the run spans, the current
+run's `rewatch` progress and the separate lifetime progress. Inactive
+reads null for kind, start, run key and run progress, which is distinct
+from a run at zero progress. POST runs `start` (optional
+`rewatch_started_at`, date-only or timestamp; a retry keeps the original
+cutoff), `stop`, or `cancel` with the displayed `run_key`, and returns the
+fresh state. Cancelling with a stale key answers 409 `rewatch_run_changed`
+with the current state instead of acting on the newer run.
 
 ## Errors
 
@@ -111,6 +164,16 @@ entries; re-read `state`. |
 `retryable: true`. |
 | `DATABASE_BUSY` | 503 | The database was locked; retry GET requests after \
 `Retry-After`. |
+| `invalid_rewatch_start` | 400 | A rewatch start date is unparseable or in \
+the future. |
+| `rewatch_already_complete` | 400 | The requested rewatch start date leaves \
+nothing left to rewatch. |
+| `invalid_rewatch_action` | 400 | A rewatch action is not `start`, `stop` or \
+`cancel`. |
+| `rewatch_run_key_required` | 400 | Cancelling a rewatch needs the displayed \
+`run_key`. |
+| `rewatch_run_changed` | 409 | A rewatch cancel named a superseded run; the \
+body carries the current state. |
 
 Responses without a `code` (for example other 400 validation errors) are \
 described by `detail` only.
@@ -132,9 +195,6 @@ STATIC_SPECTACULAR_SETTINGS = {
 _OBJECT_SCHEMA = {"type": "object", "additionalProperties": True}
 _ARRAY_SCHEMA = {"type": "array", "items": _OBJECT_SCHEMA}
 _TRACKED_MEDIA_REF = {"$ref": "#/components/schemas/TrackedMediaResponse"}
-_TRACKED_MEDIA_ENVELOPE_REF = {
-    "$ref": "#/components/schemas/TrackedMediaEnvelope"
-}
 _TAG_SCHEMA = {
     "type": "object",
     "required": ["id", "name", "created_at"],
@@ -254,9 +314,6 @@ _STATIC_OPERATION_OVERRIDES = {
     ("/api/v1/lists/", "POST"): {"responses": {201: _LIST_SCHEMA}},
     ("/api/v1/lists/{list_id}/", "PATCH"): {"responses": {200: _LIST_SCHEMA}},
     ("/api/v1/lists/{list_id}/", "DELETE"): {"responses": {204: None}},
-    ("/api/v1/lists/{list_id}/items/", "GET"): {
-        "responses": {200: _TRACKED_MEDIA_ENVELOPE_REF}
-    },
     ("/api/v1/media/{media_type}/{source}/{media_id}/lists/{list_id}/", "PUT"): {
         "responses": {200: _MINIMIZED_LIST_ARRAY_SCHEMA}
     },
@@ -369,6 +426,18 @@ _STATIC_OPERATION_OVERRIDES = {
             }
         }
     },
+    ("/api/v1/statistics/refresh/", "GET"): {
+        "responses": {
+            200: {
+                "type": "object",
+                "required": ["refreshing", "range_stale"],
+                "properties": {
+                    "refreshing": {"type": "boolean"},
+                    "range_stale": {"type": "boolean"},
+                },
+            }
+        }
+    },
     (
         "/api/v1/media/{media_type}/{source}/{media_id}/progress/",
         "POST",
@@ -382,6 +451,7 @@ _STATIC_OPERATION_OVERRIDES = {
         "episodes/{episode_number}/watch/",
         "POST",
     ): {
+        "request": EpisodeWatchRequestSerializer,
         "responses": {
             201: _TRACKED_MEDIA_REF,
             404: DetailErrorSerializer,
@@ -549,7 +619,6 @@ EXPECTED_SCHEMA_ERRORS: frozenset[SchemaFinding] = frozenset(
         ("api.fork_views_tracking.HistoryView", "serializer-unresolved"),
         ("api.fork_views_tracking.MediaEpisodeBulkView", "serializer-unresolved"),
         ("api.fork_views_tracking.MediaEpisodeDropView", "serializer-unresolved"),
-        ("api.fork_views_tracking.MediaEpisodeWatchView", "serializer-unresolved"),
         ("api.fork_views_tracking.MediaMovieWatchView", "serializer-unresolved"),
         ("api.fork_views_tracking.MediaTagsView", "serializer-unresolved"),
         ("api.fork_views_tracking.TagDetailView", "serializer-unresolved"),
@@ -583,7 +652,6 @@ EXPECTED_SCHEMA_ERRORS: frozenset[SchemaFinding] = frozenset(
         ("api.views.MediaSeasonListDetailView", "serializer-unresolved"),
         ("api.views.MediaSeasonListsView", "serializer-unresolved"),
         ("api.views.MediaSeasonSyncView", "serializer-unresolved"),
-        ("api.views.MediaSeasonsView", "serializer-unresolved"),
         ("api.views.MediaSyncView", "serializer-unresolved"),
         (
             "api.views.MediaTypeChangesHistoryDetailView",
@@ -698,7 +766,6 @@ _EXPECTED_OPERATION_ID_COLLISIONS = (
     (
         "api_v1_media_history_retrieve",
         (
-            ("/api/v1/media/{media_type}/{source}/{media_id}/history/", "get"),
             (
                 "/api/v1/media/{media_type}/{source}/{media_id}/history/"
                 "{consumption_id}/",

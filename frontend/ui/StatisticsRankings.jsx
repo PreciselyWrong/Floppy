@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { actionIcons } from './actionIcons';
 import { HistoryRow } from './HistoryRow';
 import { Icon } from './Icon';
@@ -9,7 +9,7 @@ import { ToolbarMenu } from './StatisticsToolbar';
 
 const ROW_HEIGHT = 76;
 const VISIBLE_ROWS = 6;
-const CONTENT_MODES = { overall: 'Highlight', time: 'Combined', rated: 'Rated' };
+const CONTENT_MODES = { overall: 'Highlight', time: 'Combined', rated: 'Rated', types: 'Media Types' };
 const TYPE_COLORS = {
   movie: 'warning', tv: 'success', anime: 'link', game: 'ratingStar',
   podcast: 'link', music: 'streak', book: 'success', manga: 'streak',
@@ -20,11 +20,11 @@ const LIGHT_TYPE_COLORS = {
 };
 const INTEREST_COLORS = ['game', 'podcast', 'tv', 'movie', 'music', 'anime'];
 const TYPE_ICONS = {
-  movie: 'monitor', tv: 'monitor', anime: 'monitor', video: 'play', game: 'cube', boardgame: 'cube',
+  movie: 'monitor', tv: 'monitor', anime: 'monitor', video: 'play', game: 'gamepad', boardgame: 'cube',
   podcast: 'audioLines', music: 'disc', book: 'book', manga: 'book', comic: 'book',
 };
 const INTEREST_LABELS = {
-  genres: 'Genre', tags: 'Tag', years: 'Release Year', countries: 'Country',
+  genres: 'Genre', tags: 'Tag', studios: 'Studio', authors: 'Author', years: 'Release Year', decades: 'Decade', countries: 'Country',
   languages: 'Language', platforms: 'Platform', artists: 'Artist', albums: 'Album',
 };
 const INTEREST_UNITS = { platforms: 'game', artists: 'track', albums: 'track' };
@@ -35,6 +35,13 @@ const duration = minutes => {
   return hours ? `${hours}h ${String(rest).padStart(2, '0')}min` : `${rest}min`;
 };
 const timeOrder = (a, b) => b.minutes - a.minutes || b.count - a.count || a.title.localeCompare(b.title);
+const platformFamily = title => {
+  if (/playstation|\bps[1-5pv]\b/i.test(title)) return 'PlayStation';
+  if (/nintendo|\bwii\b|\bgame\s?boy\b|\b(?:snes|nes|3ds|ds)\b/i.test(title)) return 'Nintendo';
+  if (/xbox/i.test(title)) return 'Xbox';
+  if (/sega|dreamcast|genesis|mega drive/i.test(title)) return 'Sega';
+  return 'Platform';
+};
 
 export function StatisticsSectionHeading({ title, subtitle, icon, tint, palette, menu, testID, singleLine }) {
   return <View testID={testID} style={styles.heading}>
@@ -67,7 +74,32 @@ function interestRows(groups, kinds, contributors) {
     const artworkChoices = rows.filter(entry => entry.image);
     return { ...row, rows, artworkChoices, image: artworkChoices[0]?.image, href: artworkChoices[0]?.href };
   });
-  return distinctArtwork(ranked);
+  return distinctArtwork(ranked).map(row => {
+    const selected = row.artworkChoices.find(choice => choice.image === row.image && choice.href === row.href);
+    return { ...row, landscape: selected?.landscape, artworkTypeLabel: selected?.typeLabel,
+      artworkKind: selected?.kind };
+  });
+}
+
+// One row per media type, from complete totals rather than the ranked titles.
+function mediaTypeRows(data, kinds) {
+  return kinds.filter(kind => data.totals?.[kind] > 0).map(kind => {
+    const leaders = data.content?.[kind] || [];
+    const art = leaders.find(row => row.image);
+    const label = data.typeLabels?.[kind] || leaders[0]?.typeLabel || kind;
+    const total = data.counts?.[kind];
+    return {
+      key: `type:${kind}`,
+      kind,
+      title: label,
+      typeLabel: 'Media Type',
+      minutes: data.totals[kind],
+      count: total?.count || 0,
+      unit: total?.count === 1 ? total.unit.replace(/s$/, '') : total?.unit,
+      image: art?.image,
+      landscape: art?.landscape,
+    };
+  }).sort(timeOrder);
 }
 
 function supportingText(row) {
@@ -99,7 +131,8 @@ function RankedRows({ rows, palette, onSelect, denominator, narrow, testID, limi
     return <HistoryRow key={row.key} entry={{
       ...row,
       image: { src: row.image },
-      landscape: row.image,
+      landscape: row.landscape,
+      mediaType: row.artworkKind || row.kind,
       testID: `${testID}-row-${index}`,
       typeColor: color,
       typeIcon: row.group ? 'tag' : TYPE_ICONS[row.kind],
@@ -138,7 +171,10 @@ export function StatisticsRankings({ model, palette, Menu = ToolbarMenu, onOpenI
     overall: overallRows.sort(timeOrder),
     time: timeRows.sort(timeOrder).slice(0, 20),
     rated: ratedRows.sort((a, b) => b.score - a.score || a.title.localeCompare(b.title)).slice(0, 20),
+    types: mediaTypeRows(data, kinds),
   };
+  // One selected type has nothing to compare.
+  if (content.types.length < 2) content.types = [];
   const contentKeys = Object.keys(CONTENT_MODES).filter(key => content[key]?.length);
   const interestKeys = Object.keys(data.interestModes || {}).filter(key =>
     kinds.some(kind => data.interests?.[key]?.[kind]?.length));
@@ -164,11 +200,16 @@ export function StatisticsRankings({ model, palette, Menu = ToolbarMenu, onOpenI
     onDismissed: () => { if (!detailOpen) setDetail(null); },
     children: <>
       {detail.summary ? <Text style={[styles.detailTotal, { color: palette.link }]}>{detail.summary}</Text> : null}
-      <Text accessibilityRole="header" style={[styles.headingTitle, { color: palette.text }]}>{detail.heading}</Text>
+      {detail.person && onOpenItem ? <Pressable testID="stats-author-profile" accessibilityRole="link"
+        onPress={() => { setDetailOpen(false); onOpenItem({ person: detail.person, href: detail.person.href }); }}>
+        <Text style={[styles.profileLink, { color: palette.link }]}>View author {'\u2192'}</Text>
+      </Pressable> : null}
+      {detail.rows.length ? <Text accessibilityRole="header"
+        style={[styles.headingTitle, { color: palette.text }]}>{detail.heading}</Text> : null}
       <RankedRows rows={detail.rows} palette={palette} narrow testID="stats-ranking-detail" limit={false}
         denominator={detail.denominator} onSelect={onOpenItem && (row => { setDetailOpen(false); onOpenItem(row); })} />
       {detail.count > detail.rows.length ? <Text style={{ color: palette.textMuted }}>
-        {detail.count.toLocaleString()} contributing titles
+        {detail.count.toLocaleString()} contributing {detail.count === 1 ? 'title' : 'titles'}
       </Text> : null}
     </>,
   };
@@ -179,7 +220,14 @@ export function StatisticsRankings({ model, palette, Menu = ToolbarMenu, onOpenI
         icon="trophy" tint={palette.ratingStar} palette={palette}
         menu={modeMenu('top-content', contentTitle, CONTENT_MODES, contentKeys, activeContent, setContentMode)} />
       <RankedRows rows={content[activeContent]} palette={palette} narrow={narrow} testID="stats-top-content"
-        denominator={total} onSelect={row => openDetail({
+        denominator={total} onSelect={row => openDetail(activeContent === 'types' ? {
+          title: row.title,
+          heading: 'Top contributing content',
+          subtitle: rangeLabel,
+          summary: supportingText(row),
+          rows: data.content?.[row.kind] || [],
+          denominator: row.minutes,
+        } : {
           title: row.typeLabel,
           heading: 'Top ranked content',
           subtitle: [CONTENT_MODES[activeContent], rangeLabel].filter(Boolean).join(' · '),
@@ -193,16 +241,18 @@ export function StatisticsRankings({ model, palette, Menu = ToolbarMenu, onOpenI
         menu={modeMenu('top-interests', interestsTitle, data.interestModes, interestKeys, activeInterest, setInterestMode)} />
       <RankedRows rows={interests.map(row => ({
         ...row,
-        typeLabel: INTEREST_LABELS[activeInterest],
+        typeLabel: activeInterest === 'genres' ? (row.artworkTypeLabel || INTEREST_LABELS.genres)
+          : activeInterest === 'platforms' ? platformFamily(row.title) : INTEREST_LABELS[activeInterest],
         unit: (INTEREST_UNITS[activeInterest] || 'title') + (row.count === 1 ? '' : 's'),
       }))}
         palette={palette} narrow={narrow} testID="stats-top-interests" denominator={total} onSelect={row => openDetail({
           title: row.title,
           heading: 'Top contributing content',
           subtitle: [row.typeLabel, rangeLabel].filter(Boolean).join(' · '),
-          summary: duration(row.minutes),
+          summary: row.minutes > 0 ? duration(row.minutes) : '',
           count: row.count,
           rows: row.rows,
+          person: row.person,
         })} />
     </View> : null}
     {sheet ? (renderSheet ? renderSheet(sheet) : <RatingSheet open={sheet.open} title={sheet.title} subtitle={sheet.subtitle}
@@ -226,4 +276,5 @@ const styles = StyleSheet.create({
   metricValue: { fontSize: 15, lineHeight: 18, fontWeight: '700' },
   track: { width: '100%', height: 5, borderRadius: 3 },
   detailTotal: { fontSize: 26, lineHeight: 30, fontWeight: '700' },
+  profileLink: { fontSize: 14, lineHeight: 20, fontWeight: '600' },
 });

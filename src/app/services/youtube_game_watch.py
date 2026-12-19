@@ -15,6 +15,7 @@ from django.utils import timezone
 from app.cache_safety import cache_add
 from app.helpers import minutes_to_hm
 from app.models import MediaTypes, Sources, Video, VideoGameTag, VideoPlay
+from app.play_duration import video_play_seconds
 from app.services import youtube_game
 
 logger = logging.getLogger(__name__)
@@ -67,6 +68,13 @@ def _viewer_generation_key(user_id):
 
 def invalidate_watch_summaries(user_id=None, *, using=None):
     """After commit, invalidate the viewer's summaries or those using shared tags."""
+    if user_id is not None:
+        # A bulk writer collecting announcements (app.signals) invalidates
+        # once per user when it flushes, not once per write (#2327).
+        from app.signals import note_batched_watch_summary
+
+        if note_batched_watch_summary(user_id):
+            return
     key = TAG_GENERATION_KEY if user_id is None else _viewer_generation_key(user_id)
     transaction.on_commit(
         lambda: cache.set(key, uuid4().hex, GENERATION_TTL), using=using, robust=True,
@@ -235,16 +243,19 @@ def _watched_for_games(user, games):
     reported = defaultdict(int)
     runtime_estimates = defaultdict(int)
     untimed_plays = set()
-    plays = VideoPlay.objects.filter(video_id__in=lengths).values_list("video_id", "progress")
-    for video_id, position in plays.iterator():
-        length = lengths[video_id]
-        if position:
-            # Seeking can put a reported position beyond the video's length.
-            reported[video_id] += min(position, length) if length else position
-        elif length:
-            runtime_estimates[video_id] += length
-        else:
+    plays = VideoPlay.objects.filter(video_id__in=lengths).values_list(
+        "video_id", "progress", "observed_seconds", "estimated_seconds", "duration_evidence",
+    )
+    for video_id, position, observed, estimated, evidence in plays.iterator():
+        seconds = video_play_seconds(
+            position, lengths[video_id], observed=observed, estimated=estimated, evidence=evidence,
+        )
+        if seconds is None:
             untimed_plays.add(video_id)
+        elif position and observed is None and (not evidence or "position" in evidence):
+            reported[video_id] += seconds
+        else:
+            runtime_estimates[video_id] += seconds
     return {
         pk: _summarize_watches(rows, reported, runtime_estimates, untimed_plays)
         for pk, rows in rows_by_game.items()

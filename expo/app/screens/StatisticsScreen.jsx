@@ -1,5 +1,7 @@
 import React, { useContext, useEffect, useMemo, useState } from 'react';
-import { ScrollView } from 'react-native';
+import { ScrollView, useWindowDimensions } from 'react-native';
+import { shelfCardWidth } from '../../../frontend/ui/HomeShelves';
+import { useMobileGridLayout } from '../data/useMobileGridLayout';
 import { AdaptivePresentationSheet } from '../components/AdaptivePresentationSheet';
 import { SheetBodyScrollView } from '../components/SheetHost';
 import { StatisticsView } from '../../../frontend/pages/StatisticsView';
@@ -24,9 +26,9 @@ import {
 export const surface = {
   id: 'STATISTICS',
   status: 'in_progress',
-  title: 'Statistics summary, charts, talent and per-media overviews',
-  where: 'Statistics screen summary cards, highlights, range/compare/media-type controls, charts, talent and per-media-type overviews',
-  note: 'The shared StatisticsView owns the heading, summary/comparison/charts/talent/overviews order and section states. Everything comes from /api/v1/statistics: overview (range, Compare-to section with deltas, server media-type gate), talent (role leaders, studios, taste signals, featured repeat player), preferences (compare mode, default range, media types, sorts) and featured-person selection. The range picker highlights the server-resolved range, named ranges resolve on the server, and custom ranges send explicit dates. The Statistics preferences modal (activity view, duration format, week start, rating scale, anime split) saves through PATCH /api/v1/statistics/preferences/ and the screen shows the Building and Refreshing banners. iOS and Android runtime are unverified.',
+  title: 'Statistics summary, charts, talent and video game overview',
+  where: 'Statistics screen summary cards, highlights, range/compare/media-type controls, charts, talent and video game overview',
+  note: 'The shared StatisticsView owns the heading, summary/comparison/charts/talent/overviews order and section states. Everything comes from /api/v1/statistics: overview (range, Compare-to section with deltas, server media-type gate), talent (role leaders, featured repeat player), preferences (compare mode, default range, media types, sorts) and featured-person selection. The range picker highlights the server-resolved range, named ranges resolve on the server, and custom ranges send explicit dates. The Statistics preferences modal (activity view, duration format, week start, rating scale, anime split) saves through PATCH /api/v1/statistics/preferences/ and the screen shows the Building and Refreshing banners. iOS and Android runtime are unverified.',
 };
 
 const labels = {
@@ -57,6 +59,8 @@ function rangeOptionsFrom(names) {
 }
 
 export default function StatisticsScreen({ navigate, onBack }) {
+  const { width } = useWindowDimensions();
+  const mobileGridLayout = useMobileGridLayout();
   const searchHeight = useContext(ShellLayoutContext)?.headerHeight || 0;
   const transport = useMemo(() => createStatisticsTransport(), []);
   const server = transport.mode === 'server';
@@ -138,6 +142,30 @@ export default function StatisticsScreen({ navigate, onBack }) {
     () => (payload ? statisticsModelFromPayload(payload, selectedTypes || payload.media_types?.selected || []) : null),
     [payload, selectedTypes],
   );
+
+  useEffect(() => {
+    if (!server || !(remote?.refreshing || remote?.rangeStale || remote?.building)) return undefined;
+    let cancelled = false;
+    let timer;
+    const poll = () => {
+      transport.loadRefreshStatus({ rangeName: remote?.rangeName }).then(async status => {
+        if (cancelled) return;
+        const rangeReady = remote.rangeStale && !status?.range_stale;
+        const customFinished = !remote.rangeName && remote.refreshing && !status?.refreshing;
+        if (rangeReady || customFinished) {
+          const data = await transport.loadModel({ ...rangeRequest, compare });
+          if (cancelled) return;
+          setPayload(data || null);
+          setTalentKey(value => value + 1);
+        } else {
+          setPayload(current => current && { ...current, refreshing: status?.refreshing, range_stale: status?.range_stale });
+        }
+      }).catch(failure => console.warn('Statistics refresh status could not load', failure))
+        .finally(() => { if (!cancelled) timer = setTimeout(poll, 15000); });
+    };
+    timer = setTimeout(poll, 15000);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [server, transport, rangeKey, compare, remote?.refreshing, remote?.rangeStale, remote?.building, payload]);
   const types = selectedTypes || remote?.selectedMediaTypes || [];
 
   const loading = modelState === 'loading';
@@ -175,15 +203,17 @@ export default function StatisticsScreen({ navigate, onBack }) {
     mediaTypes: { selected: types, options: remote?.mediaTypeOptions || [] },
     summary: remote?.summary || {},
     highlightGoals: remote?.highlightGoals || {},
+    highlightCardWidth: shelfCardWidth(width, mobileGridLayout),
     rankings: remote?.rankings,
+    insights: remote?.insights,
     scaleMax: remote?.scaleMax || 10,
     rangeDays: remote?.rangeDays || 0,
     loading,
     error,
     empty,
-    refreshing: refreshing || modelState === 'refreshing' || Boolean(remote?.building),
+    refreshing: refreshing || modelState === 'refreshing' || Boolean(remote?.building || remote?.refreshing || remote?.rangeStale),
     updatedLabel: '',
-  }), [range, types, remote, loading, error, empty, refreshing, modelState]);
+  }), [range, types, remote, loading, error, empty, refreshing, modelState, width, mobileGridLayout]);
 
   const featured = useMemo(
     () => featuredOverride || featuredFromPerson(talentPayload?.featuredPerson),
@@ -199,8 +229,6 @@ export default function StatisticsScreen({ navigate, onBack }) {
   const talentModel = useMemo(() => {
     const base = talentFromPayload(talentPayload) || {
       roleLeaders: { columns: [] },
-      studioFootprint: { studios: [] },
-      tasteSignals: { sortOptions: [] },
     };
     if (!featured?.source) return base;
     const key = `${featured.source}:${featured.personId}`;
@@ -230,11 +258,15 @@ export default function StatisticsScreen({ navigate, onBack }) {
     setRefreshing(true);
     setBannerHidden(false);
     if (remote?.rangeName) {
-      transport.requestRefresh({ rangeName: remote.rangeName }).catch(failure => {
+      transport.requestRefresh({ rangeName: remote.rangeName }).then(() => {
+        setReloadKey(value => value + 1);
+      }).catch(failure => {
         console.warn('Statistics refresh could not be queued', failure);
+        setRefreshing(false);
       });
+    } else {
+      setReloadKey(value => value + 1);
     }
-    setReloadKey(value => value + 1);
   }
 
   function savePreferences(values) {
@@ -369,8 +401,6 @@ export default function StatisticsScreen({ navigate, onBack }) {
         else routeCardHref(item.detailHref || item.href, navigate);
       }}
       onRoleSortChange={sortBy => saveSort(transport.saveTopTalentSort, sortBy)}
-      onStudioSortChange={sortBy => saveSort(transport.saveStudioSort, sortBy)}
-      onTasteSortChange={sortBy => saveSort(transport.saveGenreSort, sortBy)}
       onOpenPerson={openPerson}
       onSelectPerson={selectPerson}
       onSelectItem={item => navigate('Detail', { item })}

@@ -147,10 +147,15 @@ class PreferencesViewTests(TestCase):
 
     def test_home_settings_manage_media_type_chip_appearance(self):
         response = self.client.get(reverse("home_screen"))
-        self.assertContains(response, 'name="home_media_type_chips_enabled"')
-        self.assertContains(response, 'name="home_media_type_chip_style"')
-        self.assertContains(
-            response, "home_media_type_chip_color_' + section.media_type"
+        props = response.context["home_screen_props"]
+        self.assertEqual(
+            props["mediaTypeChipsEnabled"], self.user.home_media_type_chips_enabled
+        )
+        self.assertEqual(
+            props["mediaTypeChipStyle"], self.user.home_media_type_chip_style
+        )
+        self.assertTrue(
+            any(section["media_type_chip_color"] for section in props["sections"])
         )
 
         response = self.client.post(

@@ -87,6 +87,12 @@ class Media(models.Model):
         inherit=True,
         excluded_fields=[
             "item",
+            "provider_switch_origin",
+            "addressed_identity",
+            "selected_edition",
+            "portable_tracker_id",
+            "watch_operation_id",
+            "portable_play_id",
             "progressed_at",
             "scored_at",
             "user",
@@ -382,6 +388,10 @@ class Media(models.Model):
 
     def process_status(self):
         """Update fields depending on the status of the media."""
+        tmdb_movie = (
+            self.item.media_type == MediaTypes.MOVIE.value
+            and self.item.source == Sources.TMDB.value
+        )
         if self.status == Status.COMPLETED.value:
             # Music and board game progress are play-count based; don't overwrite on status changes.
             if self.item.media_type in (
@@ -389,6 +399,9 @@ class Media(models.Model):
                 MediaTypes.BOARDGAME.value,
             ):
                 max_progress = None
+            # A TMDB movie's units are completed views, independent of metadata.
+            elif tmdb_movie:
+                max_progress = 1
             # Podcasts and videos already know their length. Don't ask a provider.
             elif self.item.media_type in (
                 MediaTypes.PODCAST.value,
@@ -423,7 +436,12 @@ class Media(models.Model):
             MediaTypes.PODCAST.value,
             MediaTypes.VIDEO.value,
         ):
-            self.item.fetch_releases(delay=True)
+            if tmdb_movie:
+                transaction.on_commit(
+                    lambda: self.item.fetch_releases(delay=True), robust=True
+                )
+            else:
+                self.item.fetch_releases(delay=True)
 
     @property
     def formatted_score(self):
@@ -933,6 +951,14 @@ class ActiveAnimeManager(models.Manager):
 class Anime(Media):
     """Model for anime."""
 
+    selected_edition = models.ForeignKey(
+        "app.FloppyIdentity", null=True, blank=True, editable=False, on_delete=models.PROTECT, related_name="+"
+    )
+    addressed_identity = models.ForeignKey(
+        "app.FloppyIdentity", null=True, blank=True, editable=False, on_delete=models.PROTECT, related_name="+"
+    )
+    portable_play_id = models.UUIDField(null=True, blank=True, editable=False, db_index=True)
+    watch_operation_id = models.UUIDField(null=True, blank=True, unique=True, editable=False)
     migrated_to_item = models.ForeignKey(
         Item,
         on_delete=models.SET_NULL,
@@ -975,8 +1001,10 @@ class Anime(Media):
         if (
             became_completed
             and self.migrated_to_item_id is None
+            and not self.addressed_identity_id
             and self.item.source == Sources.MAL.value
             and self.item.media_type == MediaTypes.ANIME.value
+            and (self.item.format or "").strip().casefold() != "movie"
             and getattr(self.user, "group_scrobbled_anime", False)
         ):
             self._auto_migrate_completed_flat_anime()
@@ -1058,9 +1086,16 @@ class Anime(Media):
 class Movie(Media):
     """Model for movies."""
 
+    portable_tracker_id = models.UUIDField(null=True, blank=True, editable=False)
+
+    class Meta(Media.Meta):
+        """Imported trackers have a reproducible owner-local archive address."""
+
+        constraints = [models.UniqueConstraint(fields=("user", "portable_tracker_id"), name="movie_owner_portable_tracker")]
+
     tracker = FieldTracker()
 
-    def watch(self, end_date, external_id=None, entry_source=""):
+    def watch(self, end_date, external_id=None, entry_source="", *, addressed_identity=None, selected_edition=None):
         """Create a play of the movie, returning (play, created)."""
         if external_id:
             existing = self.plays.filter(external_id=external_id).first()
@@ -1073,6 +1108,8 @@ class Movie(Media):
 
         play = MoviePlay.objects.create(
             movie=self,
+            addressed_identity=addressed_identity,
+            selected_edition=selected_edition,
             end_date=end_date,
             external_id=external_id or None,
             entry_source=entry_source,
@@ -1082,7 +1119,7 @@ class Movie(Media):
         if self.end_date is None or end_date > self.end_date:
             self.end_date = end_date
             self.status = Status.COMPLETED.value
-            update_fields += ["end_date", "status"]
+            update_fields += ["end_date", "status", "progress"]
 
         if entry_source and self.entry_source != entry_source:
             self.entry_source = entry_source
@@ -1109,6 +1146,15 @@ class Movie(Media):
 
         return play
 
+    def set_play_date(self, play, when):
+        """Change the selected play and retain the latest dated watch on its tracker."""
+        if play.movie_id != self.pk:
+            message = "The movie play belongs to another tracker."
+            raise ValueError(message)
+        play.end_date = when
+        play.save(update_fields=["end_date"])
+        self.end_date = self.plays.aggregate(latest=models.Max("end_date"))["latest"]
+
     def remove_play(self, play):
         """Delete one play and re-derive the tracker's end date from what is left.
 
@@ -1117,14 +1163,19 @@ class Movie(Media):
         """
         play.delete()
 
-        latest = self.plays.order_by("-end_date", "-id").first()
-        self.end_date = latest.end_date if latest else None
+        self.end_date = self.plays.aggregate(latest=models.Max("end_date"))["latest"]
         self.save(update_fields=["end_date"])
 
 
 class MoviePlay(models.Model):
     """A single watch (play) of a movie."""
 
+    selected_edition = models.ForeignKey(
+        "app.FloppyIdentity", null=True, blank=True, editable=False, on_delete=models.PROTECT, related_name="+"
+    )
+    addressed_identity = models.ForeignKey(
+        "app.FloppyIdentity", null=True, blank=True, editable=False, on_delete=models.PROTECT, related_name="+"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     movie = models.ForeignKey(Movie, on_delete=models.CASCADE, related_name="plays")
     end_date = models.DateTimeField(null=True, blank=True)

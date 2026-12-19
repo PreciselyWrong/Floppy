@@ -14,7 +14,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import FieldError
 from django.core.paginator import Paginator
-from django.db.models import Count, F, Min, Prefetch, Q
+from django.db.models import Count, F, Min, Prefetch, Q, prefetch_related_objects
 from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import render
@@ -767,6 +767,9 @@ def build_filter_data_from_items(
     fetch is skipped entirely rather than run and then discarded.
     """
     pinned_providers = list(pinned_providers or [])
+    from app.services.video_format import FORMATS as VIDEO_FORMATS
+    from app.services.video_format import LABELS as VIDEO_FORMAT_LABELS
+
     genres_set = set()
     implied_genres_set = set()
     years_set = set()
@@ -775,6 +778,8 @@ def build_filter_data_from_items(
     countries_set = set()
     platforms_set = set()
     formats_set = set()
+    video_formats_set = set()
+    has_unclassified_video = False
     authors_set = set()
     providers_set = set()
     media_statuses_set = set()
@@ -819,6 +824,12 @@ def build_filter_data_from_items(
         item_formats = _extract_item_formats(item, collection_formats_by_item_id)
         if item_formats:
             formats_set.update(item_formats)
+        if getattr(item, "media_type", "") == MediaTypes.VIDEO.value:
+            video_format_value = str(getattr(item, "video_format", "") or "").strip().lower()
+            if video_format_value in VIDEO_FORMATS:
+                video_formats_set.add(video_format_value)
+            else:
+                has_unclassified_video = True
         if include_providers and has_region:
             providers_set.update(_extract_item_providers(item, region) or [])
     if include_providers:
@@ -863,6 +874,15 @@ def build_filter_data_from_items(
         }
         for value in sorted(formats_set, key=lambda val: val.lower())
     ]
+    video_formats = [
+        {"value": value, "label": VIDEO_FORMAT_LABELS[value]}
+        for value in VIDEO_FORMATS
+        if value in video_formats_set
+    ] + (
+        [{"value": "unknown", "label": VIDEO_FORMAT_LABELS["unknown"]}]
+        if has_unclassified_video
+        else []
+    )
     authors = [
         {"value": value, "label": value}
         for value in sorted(authors_set, key=lambda val: val.lower())
@@ -895,6 +915,8 @@ def build_filter_data_from_items(
         "platforms": platforms,
         "origins": [],
         "formats": formats,
+        "video_formats": video_formats,
+        "show_video_formats": False,
         "authors": authors,
         "providers": providers,
         "all_providers": all_providers,
@@ -1998,7 +2020,7 @@ def media_list(request, media_type):
         or (sort_filter == "time_left" and media_type == MediaTypes.TV.value)
         or _skip_generic_media_list
     )
-    if use_sql_media_pagination and request.GET.get("bulk_ids") == "1":
+    if (use_sql_media_pagination or entry_grouping_is_separate()) and request.GET.get("bulk_ids") == "1":
         # The bulk toolbar asks for the ids behind the current filters so
         # "Select all matching" does not have to page through the library.
         # Resolve before any list/order cache work, including its build lock.
@@ -2006,7 +2028,7 @@ def media_list(request, media_type):
             request.user,
             from_media_list_filters(sql_media_filters, (media_type,)),
         )
-        return JsonResponse({"item_ids": sorted(engine.ids())})
+        return JsonResponse({"item_ids": engine.bulk_item_ids(separate=entry_grouping_is_separate())})
 
     anime_library_mode = getattr(
         request.user,
@@ -2444,6 +2466,7 @@ def media_list(request, media_type):
                 progress="all",
                 author="",
                 format="",
+                video_format="",
                 provider="",
                 platforms=()
                 if media_type == MediaTypes.GAME.value
@@ -2516,6 +2539,7 @@ def media_list(request, media_type):
             filter_data["show_platforms"] = media_type == MediaTypes.GAME.value
             filter_data["show_origins"] = media_type == MediaTypes.MUSIC.value
             filter_data["show_formats"] = media_type in AUTHOR_MEDIA_TYPES
+            filter_data["show_video_formats"] = media_type == MediaTypes.VIDEO.value
             filter_data["show_authors"] = media_type in AUTHOR_FILTER_MEDIA_TYPES
             filter_data["author_is_channel"] = media_type == MediaTypes.VIDEO.value
             filter_data["show_providers"] = media_type in provider_media_types and bool(
@@ -2769,6 +2793,7 @@ def media_list(request, media_type):
             filter_data["show_platforms"] = media_type == MediaTypes.GAME.value
             filter_data["show_origins"] = media_type == MediaTypes.MUSIC.value
             filter_data["show_formats"] = media_type in AUTHOR_MEDIA_TYPES
+            filter_data["show_video_formats"] = media_type == MediaTypes.VIDEO.value
             filter_data["show_authors"] = media_type in AUTHOR_FILTER_MEDIA_TYPES
             filter_data["author_is_channel"] = media_type == MediaTypes.VIDEO.value
             filter_data["show_providers"] = media_type in provider_media_types and bool(
@@ -3063,6 +3088,7 @@ def media_list(request, media_type):
         filter_data["show_platforms"] = media_type == MediaTypes.GAME.value
         filter_data["show_origins"] = media_type == MediaTypes.MUSIC.value
         filter_data["show_formats"] = media_type in AUTHOR_MEDIA_TYPES
+        filter_data["show_video_formats"] = media_type == MediaTypes.VIDEO.value
         filter_data["show_authors"] = media_type in AUTHOR_FILTER_MEDIA_TYPES
         filter_data["author_is_channel"] = media_type == MediaTypes.VIDEO.value
         filter_data["show_providers"] = media_type in provider_media_types and bool(
@@ -3095,6 +3121,8 @@ def media_list(request, media_type):
     if _time_left_active:
         items_per_page = 32
         if _time_left_cached_order is not None:
+            if request.GET.get("bulk_ids") == "1":
+                return JsonResponse({"item_ids": sorted(row["item_pk"] for row in _time_left_cached_order)})
             # Cached sort order: paginate the compact order and hydrate only
             # this page's rows — no library-wide sort or annotation.
             logger.debug("DEBUG: Using cached time_left sort (page %s)", page)
@@ -3115,6 +3143,14 @@ def media_list(request, media_type):
                 ),
             )
 
+            from app.library_query.executor import first_in_groups
+            from app.services.floppy_identity import item_group_keys
+
+            keys = item_group_keys(
+                request.user, Item.objects.all(), (row["item_pk"] for row in _time_left_order),
+            )
+            _time_left_order = first_in_groups(_time_left_order, keys, lambda r: r["item_pk"])
+
             # Cache the compact sort order for 5 minutes (300 seconds)
             cache.set(_time_left_cache_key, _time_left_order, 300)
             cache_utils.register_time_left_cache_key(
@@ -3122,6 +3158,8 @@ def media_list(request, media_type):
                 _time_left_cache_key,
             )
 
+            if request.GET.get("bulk_ids") == "1":
+                return JsonResponse({"item_ids": sorted(row["item_pk"] for row in _time_left_order)})
             paginator = Paginator(_time_left_order, items_per_page)
             media_page = paginator.get_page(page)
             media_page.object_list = _hydrate_time_left_page(
@@ -3161,6 +3199,13 @@ def media_list(request, media_type):
         # Table runtime/time-watched cells read total_runtime_minutes per row;
         # prefill so the page renders with one episode-runtime query.
         prefill_episode_runtime_index(media_page.object_list)
+    if entry_grouping_is_separate() and media_type in {
+        MediaTypes.MOVIE.value,
+        MediaTypes.ANIME.value,
+    }:
+        prefetch_related_objects(
+            [entry.item for entry in media_page.object_list], "floppy_identity"
+        )
     prefill_display_release_years(media_page.object_list)
 
     if media_type == MediaTypes.MUSIC.value:

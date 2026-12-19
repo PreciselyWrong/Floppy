@@ -106,6 +106,23 @@ def _media_list_deferred_item_fields(*, needs_watch_providers):
     return (*_MEDIA_LIST_DEFERRED_ITEM_FIELDS, "item__watch_providers")
 
 
+def _row_activity():
+    """Return SQL matching how _aggregate_item_data dates a duplicate entry."""
+    return Case(
+        When(end_date__isnull=False, then=F("end_date")),
+        # A dropped entry with no finish date happened when it started, not
+        # when it was typed in.
+        When(
+            status=Status.DROPPED.value,
+            start_date__isnull=False,
+            then=F("start_date"),
+        ),
+        When(progressed_at__isnull=False, then=F("progressed_at")),
+        default=F("created_at"),
+        output_field=models.DateTimeField(),
+    )
+
+
 # Exactly what _aggregate_item_data reads off a duplicate entry. "item" is the
 # foreign key column, not the related row: the aggregation never touches
 # entry.item, and selecting the id alone is what keeps a whole-library
@@ -873,12 +890,7 @@ class MediaManager(models.Manager.from_queryset(ImportScopedQuerySet)):
         # status is selected, it refers to the latest aggregated activity,
         # not merely to the existence of an older row in that status.
         if status_filters:
-            activity = Case(
-                When(end_date__isnull=False, then=F("end_date")),
-                When(progressed_at__isnull=False, then=F("progressed_at")),
-                default=F("created_at"),
-                output_field=models.DateTimeField(),
-            )
+            activity = _row_activity()
             latest_status = (
                 model.objects.filter(item_id=OuterRef("item_id"), user=user.id)
                 .annotate(_activity=activity)
@@ -909,6 +921,7 @@ class MediaManager(models.Manager.from_queryset(ImportScopedQuerySet)):
             "languages",
             "platforms",
             "format",
+            "video_format",
             "authors",
             "source",
             "status",
@@ -982,12 +995,7 @@ class MediaManager(models.Manager.from_queryset(ImportScopedQuerySet)):
             inner = base.order_by().values("item_id").annotate(agg=expr)
             return Subquery(inner.values("agg")[:1])
         if sort_key == "score":
-            activity = Case(
-                When(end_date__isnull=False, then=F("end_date")),
-                When(progressed_at__isnull=False, then=F("progressed_at")),
-                default=F("created_at"),
-                output_field=models.DateTimeField(),
-            )
+            activity = _row_activity()
             inner = (
                 base.filter(score__isnull=False)
                 .annotate(activity=activity)
@@ -1168,27 +1176,21 @@ class MediaManager(models.Manager.from_queryset(ImportScopedQuerySet)):
         latest_rating_activity = None
 
         for entry in all_media_entries:
-            if entry.score is not None:
-                # Determine the most recent activity for this entry
-                entry_activity = None
-                if entry.end_date:
-                    entry_activity = entry.end_date
-                elif entry.progressed_at:
-                    entry_activity = entry.progressed_at
-                else:
-                    entry_activity = entry.created_at
+            # Mirrors _row_activity.
+            dropped_at = (
+                entry.start_date if entry.status == Status.DROPPED.value else None
+            )
+            entry_activity = (
+                entry.end_date or dropped_at or entry.progressed_at or entry.created_at
+            )
 
-                # If this entry has more recent activity, use its rating
-                if (
-                    latest_rating_activity is None
-                    or entry_activity > latest_rating_activity
-                ):
-                    latest_rating_activity = entry_activity
-                    latest_rating = entry.score
-            else:
-                entry_activity = (
-                    entry.end_date or entry.progressed_at or entry.created_at
-                )
+            # If this entry has more recent activity, use its rating
+            if entry.score is not None and (
+                latest_rating_activity is None
+                or entry_activity > latest_rating_activity
+            ):
+                latest_rating_activity = entry_activity
+                latest_rating = entry.score
 
             if entry_activity and (
                 latest_status_activity is None
@@ -1578,12 +1580,22 @@ class MediaManager(models.Manager.from_queryset(ImportScopedQuerySet)):
                 for coordinate in eligible
                 if is_released_datetime(episodes[coordinate]["air_date"], now)
             ]
-            # Preserve the model's paused/planning-season policy when it found
-            # a tracked target; an earlier untracked season still takes priority.
+            # An explicitly started season takes priority over unstarted
+            # seasons. Otherwise preserve chronological continuation.
             if target:
-                coordinate = (target[0].item.season_number, target[1])
+                season, episode_number = target
+                coordinate = (season.item.season_number, episode_number)
                 if coordinate in released:
-                    released = [coordinate] + [c for c in released if c[0] not in seasons]
+                    if season.status != Status.PAUSED.value and (
+                        season.status == Status.IN_PROGRESS.value
+                        or season.progress > 0
+                        or season.is_rewatching
+                    ):
+                        released = [coordinate]
+                    else:
+                        released = [coordinate] + [
+                            c for c in released if c[0] not in seasons
+                        ]
             coordinate = min(released, default=None)
             if coordinate is None:
                 coordinate = min(
@@ -3253,6 +3265,7 @@ class MediaManager(models.Manager.from_queryset(ImportScopedQuerySet)):
         episode_number=None,
         library_media_type=None,
         annotate_progress=True,
+        item_id=None,
     ):
         """Filter user media object with prefetch_related applied."""
         queryset = self.filter_media(
@@ -3264,6 +3277,8 @@ class MediaManager(models.Manager.from_queryset(ImportScopedQuerySet)):
             episode_number,
             library_media_type,
         )
+        if item_id is not None:
+            queryset = queryset.filter(item_id=item_id)
         queryset = self._apply_prefetch_related(queryset, media_type)
         queryset = queryset.select_related("item")
         if annotate_progress:

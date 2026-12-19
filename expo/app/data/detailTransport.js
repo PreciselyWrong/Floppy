@@ -1,14 +1,20 @@
 // Detail page server access. Every call goes through the signed-in session
 // (cookie or Bearer token) against /api/v1; the pure mapping is in
 // detailTransportCore.js.
+import { metadataFieldRequest, resolveFloppyActionPath } from '../../../frontend/ui/floppyIdentity.js';
 import { getActiveAuthSession } from './authSession';
 import { formatUserDate, loadDatePreferences } from './userDate.js';
 import {
   activitySessionQuery,
+  childSortFromPayload,
+  childSortParams,
+  collectionCopySummary,
+  detailScopeParams,
   episodeActionPath,
   episodesFromPayload,
   issuesFromPayload,
   mediaPath,
+  rewatchActionPath,
   seasonEpisodesPath,
   trackingFromPayloads,
 } from './detailTransportCore';
@@ -19,6 +25,18 @@ function call(path, options) {
     return Promise.reject(new Error('Sign in to your Floppy server to load this page.'));
   }
   return session.request(path, options);
+}
+
+export function submitFloppyAction(path, payload) {
+  const apiPath = resolveFloppyActionPath(path);
+  if (!apiPath) return Promise.reject(new Error('Invalid Floppy action.'));
+  return call(apiPath, { method: 'POST', body: payload });
+}
+
+export function saveMetadataField(template, field, value) {
+  const req = metadataFieldRequest(template, field, value, { stripPrefix: true });
+  if (!req) return Promise.reject(new Error('Invalid metadata field action.'));
+  return call(req.path, req.body === undefined ? { method: req.method } : { method: req.method, body: req.body });
 }
 
 export function loadActivitySessions(identity) {
@@ -54,26 +72,32 @@ export async function loadDetailTracking(identity) {
 }
 
 /** One page of a comic volume's issues (the web "Issues" list). */
-export async function loadIssues(identity, offset = 0, limit = 20) {
-  const payload = await call(`${mediaPath(identity)}/issues/?limit=${limit}&offset=${offset}`);
-  return issuesFromPayload(payload, identity);
+export async function loadIssues(identity, offset = 0, limit = 20, { sort, direction } = {}) {
+  const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  for (const [key, value] of childSortParams(sort, direction)) query.set(key, value);
+  const payload = await call(`${mediaPath(identity)}/issues/?${query}`);
+  return { ...issuesFromPayload(payload, identity), ...childSortFromPayload(payload) };
 }
 
-export async function loadSeasonEpisodes(identity, seasonNumber, { offset = 0, withPage = false } = {}) {
+export async function loadSeasonEpisodes(identity, seasonNumber, { offset = 0, withPage = false, sort, direction } = {}) {
   const query = new URLSearchParams();
   if (withPage) { query.set('limit', '20'); query.set('offset', String(offset)); }
+  for (const [key, value] of childSortParams(sort, direction)) query.set(key, value);
   if (identity.libraryMediaType === 'anime' || identity.mediaType === 'anime') query.set('library_media_type', 'anime');
   const payload = await call(`${seasonEpisodesPath(identity, seasonNumber)}${query.size ? `?${query}` : ''}`);
   const rows = episodesFromPayload(payload, identity, seasonNumber);
   if (!withPage) return rows;
   const total = Number(payload?.pagination?.total) || rows.length;
   const nextOffset = offset + rows.length;
-  return { rows, total, loadMore: nextOffset < total ? { offset: nextOffset, label: `${Math.min(20, total - nextOffset)} more episodes` } : null };
+  return { rows, total, ...childSortFromPayload(payload), loadMore: nextOffset < total ? { offset: nextOffset, label: `${Math.min(20, total - nextOffset)} more episodes` } : null };
 }
 
-export async function loadAnimeEpisodes(identity, queryString = '') {
-  const payload = await call(`${mediaPath(identity)}/episode-preview/${queryString ? `?${queryString}` : ''}`);
-  return { rows: episodesFromPayload(payload, identity, null), loadMore: payload.load_more || null, related: payload.related || {} };
+export async function loadAnimeEpisodes(identity, queryString = '', { sort, direction } = {}) {
+  const params = new URLSearchParams(queryString || '');
+  if (!queryString) for (const [key, value] of childSortParams(sort, direction)) params.set(key, value);
+  const suffix = params.size ? `?${params}` : '';
+  const payload = await call(`${mediaPath(identity)}/episode-preview/${suffix}`);
+  return { rows: episodesFromPayload(payload, identity, null), loadMore: payload.load_more || null, related: payload.related || {}, ...childSortFromPayload(payload) };
 }
 
 export function watchEpisode(identity) {
@@ -111,7 +135,9 @@ function collectedLine(collected, total) {
 
 /** Owned copies plus, for shows and seasons, the web card's collected counts. */
 export async function loadCollectionEntries(identity) {
-  const payload = await call(`${mediaPath(identity)}/collection/entries/`);
+  const animeChild = identity.libraryMediaType === 'anime' && ['season', 'episode'].includes(identity.mediaType);
+  const library = animeChild ? '?library_media_type=anime' : '';
+  const payload = await call(`${mediaPath(identity)}/collection/entries/${library}`);
   const stats = payload?.stats;
   const counts = [];
   if (stats && identity.mediaType !== 'season' && identity.mediaType !== 'episode') {
@@ -125,9 +151,7 @@ export async function loadCollectionEntries(identity) {
     context: { stats, copies: payload?.context_copies || [], auditKind: payload?.audit_kind, auditEntries: payload?.audit_entries || [], resolutionCounts: payload?.resolution_counts },
     entries: resultList(payload).map(entry => ({
       id: String(entry.id),
-      title: [entry.media_type, entry.resolution, entry.hdr, entry.is_3d ? '3D' : '']
-        .filter(Boolean)
-        .join(' \u00b7 ') || 'Owned copy',
+      title: collectionCopySummary(entry) || 'Owned copy',
       date: formatUserDate(entry.collected_at),
       resolution: entry.resolution || '',
     })),
@@ -146,6 +170,27 @@ export async function loadProgressCard(identity) {
     if (error && error.status === 404) return null;
     throw error;
   }
+}
+
+/** Cancel the displayed rewatch run; a stale key rejects with status 409. */
+export function cancelRewatch(identity, runKey) {
+  return call(rewatchActionPath(identity), {
+    method: 'POST',
+    body: { action: 'cancel', run_key: runKey },
+  });
+}
+
+// A season keeps its own media type here (the server acts on its show).
+const plexWatchlistPath = identity => `/api/v1/media/${encodeURIComponent(identity.mediaType)}`
+  + `/${encodeURIComponent(identity.source)}/${encodeURIComponent(identity.mediaId)}/plex-watchlist/`;
+
+/** Whether the title is on the connected Plex account's watchlist. */
+export function loadPlexWatchlist(identity) {
+  return call(plexWatchlistPath(identity));
+}
+
+export function togglePlexWatchlist(identity) {
+  return call(plexWatchlistPath(identity), { method: 'POST', body: {} });
 }
 
 /** Seerr state, or null when Seerr is not configured for this account. */
@@ -186,17 +231,19 @@ const NO_SCORES = { chips: [], graphs: {}, gameLengths: null };
 /** Stored Trakt, IMDb, MAL and OpenCritic chips plus the series graphs. */
 export async function loadScores(identity) {
   if (!identity) return NO_SCORES;
+  const query = detailScopeParams(identity).toString();
+  const suffix = query ? `?${query}` : '';
   if (identity.mediaType === 'episode') {
     // Episodes have no stored chips; the season's response still names the source logos.
     try {
-      const season = await call(`${mediaPath({ ...identity, mediaType: 'season', episodeNumber: undefined })}/scores/`);
+      const season = await call(`${mediaPath({ ...identity, mediaType: 'season', episodeNumber: undefined })}/scores/${suffix}`);
       return { ...NO_SCORES, logos: season?.logos || {} };
     } catch {
       return NO_SCORES;
     }
   }
   try {
-    return await call(`${mediaPath(identity)}/scores/`);
+    return await call(`${mediaPath(identity)}/scores/${suffix}`);
   } catch {
     return NO_SCORES;
   }

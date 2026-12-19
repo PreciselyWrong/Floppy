@@ -9,6 +9,7 @@ import { Modal } from './Modal';
 import { actionIcons } from './actionIcons';
 import { CollectionGroup, CollectionRow, CollectionSectionHeading } from './CollectionCopies';
 import { DetailTrackSplit } from './DetailTrackSplit';
+import { DetailActivitySubtitle } from './DetailActivitySubtitle';
 
 // Shared presentation for the detail page's own controls: the track action bar,
 // provider score chips and series graph, the collection and notes blocks, the
@@ -60,6 +61,7 @@ function ScoreChip({ chip, palette, onPress, compact }) {
         : <Text style={[styles.scoreBrand, { color: palette.text }]}>{String(chip.label).slice(0, 4).toUpperCase()}</Text>}
     </View>
     <View style={styles.scoreText}>
+      {chip.visibleLabel ? <Text numberOfLines={1} style={[styles.scoreLabel, { color: palette.text }]}>{chip.visibleLabel}</Text> : null}
       <Text style={[styles.scoreValue, { color: palette.text }]}>{chip.value}</Text>
       {count ? <Text numberOfLines={1} style={[styles.scoreLabel, { color: palette.textSecondary }]}>{count}</Text> : null}
     </View>
@@ -196,6 +198,7 @@ function EpisodeCard({ episode, palette, labels, renderRating, onOpen, onAction,
   const actions = episode.actions || [];
   const byKey = key => actions.find(action => action.key === key);
   const toggle = byKey('watch') || byKey('unwatch');
+  const watchedLabel = episode.watched ? (episode.playsLabel || 'Watched') : 'Unwatched';
   const collection = byKey('collection');
   const pill = [styles.episodePill, { backgroundColor: palette.surfaceStrong }];
   const circle = (key, color) => {
@@ -214,7 +217,7 @@ function EpisodeCard({ episode, palette, labels, renderRating, onOpen, onAction,
       <Text numberOfLines={1} style={[styles.activity, { color: palette.textMuted }]}>{episode.subtitle}</Text>
     </Pressable>
     <Pressable accessibilityRole="button" accessibilityLabel="Track Episode" onPress={() => onAction?.('track', episode)} style={pill}>
-      <Text style={[styles.linkText, { color: palette.text }]}>{episode.watched ? 'Watched' : 'Unwatched'}</Text>
+      <DetailActivitySubtitle text={watchedLabel} style={styles.linkText} color={palette.text} />
     </Pressable>
   </View>;
   return <View style={[styles.episodeCard, { backgroundColor: palette.surface }]}>
@@ -271,10 +274,13 @@ function EpisodeCard({ episode, palette, labels, renderRating, onOpen, onAction,
           <Text style={{ color: palette.accent, fontSize: 13, fontWeight: '600' }}>{expanded ? 'Show less' : 'Read more'}</Text>
         </Pressable> : null}
       </View> : <Text style={[styles.noteText, { color: palette.textSecondary }]}>{episode.overview}</Text>}
+      {episode.watched && episode.endedLabel ? <Text style={[styles.activity, { color: palette.textMuted }]}>
+        {episode.endedLabel}
+      </Text> : null}
       <View style={styles.episodeFooter}>
         {nativeAnime ? <Pressable accessibilityRole="button" accessibilityLabel="Track Episode" onPress={() => onAction?.('track', episode)} style={pill}>
-          <Text style={[styles.linkText, { color: palette.text }]}>{episode.watched ? 'Watched' : 'Unwatched'}</Text>
-        </Pressable> : <View style={pill}><Text style={[styles.linkText, { color: palette.text }]}>{episode.watched ? 'Watched' : 'Unwatched'}</Text></View>}
+          <DetailActivitySubtitle text={watchedLabel} style={styles.linkText} color={palette.text} />
+        </Pressable> : <View style={pill}><DetailActivitySubtitle text={watchedLabel} style={styles.linkText} color={palette.text} /></View>}
         {collection ? <Pressable accessibilityRole="button" accessibilityLabel={collection.label} onPress={() => onAction?.('collection', episode)}
           style={pill}><Text style={[styles.linkText, { color: palette.text }]}>{episode.collected ? 'Collected' : 'Uncollected'}</Text></Pressable> : null}
         {circle('lists', palette.success)}
@@ -289,8 +295,27 @@ function EpisodeCard({ episode, palette, labels, renderRating, onOpen, onAction,
   </View>;
 }
 
+/** Server-declared child sort chips (issue #1958); tapping the active sort flips its direction. */
+export function DetailChildSortBar({ options, sort, direction, onChange, palette }) {
+  if (!options?.length || !onChange) return null;
+  return <View style={styles.sortRow}>
+    {options.map(option => {
+      const active = sort === option.value;
+      const nextDirection = active ? (direction === 'desc' ? 'asc' : 'desc') : (option.direction || 'asc');
+      return <Pressable key={option.value} accessibilityRole="button"
+        accessibilityLabel={option.label} accessibilityState={{ selected: active }}
+        onPress={() => onChange(option.value, nextDirection)}
+        style={[styles.sortChip, { backgroundColor: active ? palette.accentStrong : palette.surfaceStrong, borderColor: palette.border }]}>
+        <Text style={[styles.linkText, { color: active ? palette.accentContrast : palette.text }]}>
+          {option.label}{active ? (direction === 'desc' ? ' ↓' : ' ↑') : ''}
+        </Text>
+      </Pressable>;
+    })}
+  </View>;
+}
+
 /** The season page's episode cards, in the web's banner-over-details shape. */
-export function DetailEpisodeCards({ title, count, order, orderLabel, onOrderChange, episodes, labels, renderRating, palette, onOpen, onAction, onRate, nativeAnime = false, loadMore, onMore, loadingMore }) {
+export function DetailEpisodeCards({ title, count, order, orderLabel, onOrderChange, episodes, labels, renderRating, palette, onOpen, onAction, onRate, nativeAnime = false, loadMore, onMore, loadingMore, sortOptions, sort, direction, onSortChange }) {
   const [layout, setLayout] = React.useState('grid');
   const [collapsed, setCollapsed] = React.useState(false);
   return <View style={styles.block}>
@@ -306,13 +331,14 @@ export function DetailEpisodeCards({ title, count, order, orderLabel, onOrderCha
           onPress={() => setCollapsed(value => !value)} style={styles.railControl}>
           <View style={collapsed ? null : styles.flipped}><Icon spec={actionIcons.chevronDown} size={16} color={palette.textMuted} /></View>
         </Pressable>
-      </View> : onOrderChange ? <Pressable accessibilityRole="button" accessibilityLabel={orderLabel}
+      </View> : onOrderChange && !onSortChange ? <Pressable accessibilityRole="button" accessibilityLabel={orderLabel}
         accessibilityState={{ selected: order === 'desc' }} onPress={onOrderChange}
         style={[styles.roundButton, { backgroundColor: palette.surfaceStrong }]}>
         <Icon spec={actionIcons.arrowsUpDown} size={18} color={palette.text} />
       </Pressable> : null}
     </View>
     {collapsed ? null : <>
+      <DetailChildSortBar options={sortOptions} sort={sort} direction={direction} onChange={onSortChange} palette={palette} />
       {episodes.map(episode => <EpisodeCard key={episode.key} episode={episode} palette={palette} labels={labels}
         nativeAnime={nativeAnime} list={layout === 'list'}
         renderRating={renderRating} onOpen={onOpen} onAction={onAction} onRate={onRate} />)}
@@ -346,7 +372,7 @@ export function DetailRelatedGrid({ title, items, palette, onOpen, current, more
 
 
 /** The comic "Issues" cards: cover, title, issue number and date, with Track and Lists. */
-export function DetailIssueCards({ title = 'Issues', rows, total, loading, error, layout, onLayout, onOpen, onTrack, onLists, onMore, palette, labels = {} }) {
+export function DetailIssueCards({ title = 'Issues', rows, total, loading, error, layout, onLayout, onOpen, onTrack, onLists, onMore, palette, labels = {}, sortOptions, sort, direction, onSortChange }) {
   const [collapsed, setCollapsed] = React.useState(false);
   const toggle = (value, icon, label) => <Pressable accessibilityRole="button" accessibilityLabel={label}
     accessibilityState={{ selected: layout === value }} onPress={() => onLayout(value)}
@@ -366,6 +392,7 @@ export function DetailIssueCards({ title = 'Issues', rows, total, loading, error
       </View>
     </View>
     {collapsed ? null : <>
+      <DetailChildSortBar options={sortOptions} sort={sort} direction={direction} onChange={onSortChange} palette={palette} />
       {rows.map(issue => <View key={issue.key} style={[styles.issueCard, { backgroundColor: palette.surface, borderColor: palette.border }]}>
         <Pressable accessibilityRole="link" accessibilityLabel={issue.title} onPress={() => onOpen(issue)}
           style={layout === 'list' ? styles.issueRow : null}>
@@ -417,6 +444,8 @@ const styles = StyleSheet.create({
   quickGlyph: { fontSize: 18, fontWeight: '600' },
   linkRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   linkButton: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8 },
+  sortRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  sortChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, minHeight: 36, justifyContent: 'center' },
   linkText: { fontSize: 13, fontWeight: '500' },
   scoreScroll: { gap: 8, alignItems: 'center', paddingRight: 16 },
   scoreRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
