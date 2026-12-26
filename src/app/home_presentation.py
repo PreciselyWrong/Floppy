@@ -10,6 +10,7 @@ from django.middleware.csrf import get_token
 from django.urls import reverse
 from django.utils.translation import gettext as _
 
+from app import local_covers
 from app.card_surfaces import card_context
 from app.media_card_model import progress_changer_model
 from app.templatetags import app_tags
@@ -64,6 +65,10 @@ def _entry_model(entry, row, user, request):
     card = (ctx.get("react_props") or {}).get("model")
     if card is None:
         return None
+    # The native app has no page to resolve a local cover's path against.
+    image = card.get("image")
+    if request is not None and image and local_covers.is_local(image.get("src")):
+        card = {**card, "image": {**image, "src": request.build_absolute_uri(image["src"])}}
     progress = None
     # "Next Episode button only" keeps Home cards free of the +/- buttons and counts.
     if (
@@ -237,9 +242,16 @@ def row_presentation(row, user, request=None):
 
 
 def groups_presentation(groups, user, request=None):
-    """Return built groups with presentation-ready rows."""
+    """Return built groups with presentation-ready rows.
+
+    A group is one run of consecutive rows of a media type in the user's
+    global row order, so the same media type can appear in several groups;
+    `key` is unique per group (falling back to the media type for callers
+    that build groups without one).
+    """
     return [
         {
+            "key": group.get("key") or group.get("media_type"),
             "mediaType": group.get("media_type"),
             "label": group.get("label"),
             "rows": [
@@ -254,6 +266,7 @@ def deferred_groups_presentation(deferred_groups):
     """Return deferred group headers and their row ids."""
     return [
         {
+            "key": group.get("key") or group.get("media_type"),
             "mediaType": group.get("media_type"),
             "label": group.get("label"),
             "rowIds": [str(row_id) for row_id in group.get("row_ids", [])],
@@ -305,6 +318,7 @@ def home_screen_payload(user, request=None, items_limit=14, deferred=True):
         )
         deferred_source = [
             {
+                "key": group.get("key"),
                 "media_type": group["media_type"],
                 "label": group["label"],
                 "row_ids": [row.id for row in group["rows"]],

@@ -36,6 +36,7 @@ from app.models import (
     Status,
     Video,  # FORK: fork-only media type
 )
+from app.services import reviews as review_service
 from app.templatetags.app_tags import media_url
 from events.models import Event
 from lists.models import CustomList, CustomListItem
@@ -337,6 +338,7 @@ class CompleteEpisodeSerializer(serializers.Serializer):
             "media_type": media_type,
             "title": episode.get("name"),
             "max_progress": 1,
+            "max_progress_volumes": None,
             "episodes_left": None,
             "total_episodes_left": None,
             "image": image,
@@ -597,6 +599,14 @@ class CompleteMediaSerializer(serializers.Serializer):
 
         # TODO: Check why some informations take a while to update after a change
 
+        max_progress_volumes = media_metadata.get("max_progress_volumes")
+        if max_progress_volumes is None:
+            max_progress_volumes = getattr(
+                instance.get("item"),
+                "provider_volume_count",
+                None,
+            )
+
         return {
             "id": user_medias[0].item_id if user_medias else None,
             "media_id": (
@@ -612,6 +622,11 @@ class CompleteMediaSerializer(serializers.Serializer):
             "max_progress": int(media_metadata.get("max_progress"))
             if media_metadata.get("max_progress") is not None
             else 1,
+            "max_progress_volumes": (
+                int(max_progress_volumes)
+                if max_progress_volumes is not None
+                else None
+            ),
             "episodes_left": episode_left_values[0],
             "total_episodes_left": episode_left_values[1],
             "image": media_metadata.get("image"),
@@ -688,6 +703,11 @@ class EpisodeSerializer(serializers.ModelSerializer):
                 "start_date": instance.start_date,
                 "end_date": instance.end_date,
                 "notes": instance.notes,
+                "review_visibility": getattr(instance, "review_visibility", "private"),
+                "review_contains_spoilers": bool(
+                    getattr(instance, "review_contains_spoilers", False)
+                ),
+                "review_url": review_service.review_path(instance),
                 "source": instance.entry_source,
                 "lists": lists_by_item_id.get(item.id, []),
                 "next_episode": None,
@@ -884,6 +904,7 @@ class HistorySerializer(serializers.Serializer):
             # as other media.
             return {
                 "consumption_id": instance.id,
+                "entry_type": instance._meta.model_name,
                 "created": instance.created_at
                 if hasattr(instance, "created_at")
                 else None,
@@ -893,11 +914,17 @@ class HistorySerializer(serializers.Serializer):
                 "criteria": rating_scales.api_criteria(instance),
                 "scored_at": getattr(instance, "scored_at", None),
                 "progress": 1 if instance.end_date else 0,
+                "progress_volumes": None,
                 "progressed_at": instance.end_date,
                 "status": get_media_status(getattr(instance, "status", None)),
                 "start_date": getattr(instance, "start_date", None),
                 "end_date": instance.end_date,
                 "notes": getattr(instance, "notes", ""),
+                "review_visibility": getattr(instance, "review_visibility", "private"),
+                "review_contains_spoilers": bool(
+                    getattr(instance, "review_contains_spoilers", False)
+                ),
+                "review_url": review_service.review_path(instance),
                 "source": getattr(instance, "entry_source", ""),
                 # FORK: client-supplied play id, so a syncing client can match
                 # its own event to the stored play after a restart.
@@ -907,16 +934,23 @@ class HistorySerializer(serializers.Serializer):
             tracker = instance.podcast
             return {
                 "consumption_id": instance.id,
+                "entry_type": instance._meta.model_name,
                 "created": instance.created_at,
                 "score": float(tracker.score) if tracker.score is not None else None,
                 "scored_at": getattr(tracker, "scored_at", None),
                 "progress": instance.progress,
+                "progress_volumes": None,
                 "played_up_to_seconds": instance.played_up_to_seconds,
                 "progressed_at": instance.end_date or instance.updated_at,
                 "status": get_media_status(instance.status),
                 "start_date": instance.start_date,
                 "end_date": instance.end_date,
                 "notes": tracker.notes,
+                "review_visibility": getattr(tracker, "review_visibility", "private"),
+                "review_contains_spoilers": bool(
+                    getattr(tracker, "review_contains_spoilers", False)
+                ),
+                "review_url": review_service.review_path(tracker),
                 "source": instance.entry_source,
                 "external_id": instance.external_id,
             }
@@ -924,6 +958,7 @@ class HistorySerializer(serializers.Serializer):
 
         return {
             "consumption_id": instance.id,
+                "entry_type": instance._meta.model_name,
             "created": instance.created_at
             if hasattr(instance, "created_at") and instance.created_at is not None
             else None,
@@ -933,6 +968,7 @@ class HistorySerializer(serializers.Serializer):
             "criteria": rating_scales.api_criteria(instance),
             "scored_at": getattr(instance, "scored_at", None),
             "progress": instance.progress if hasattr(instance, "progress") else None,
+            "progress_volumes": getattr(instance, "progress_volumes", None),
             "progressed_at": instance.progressed_at
             if hasattr(instance, "progressed_at") and instance.progressed_at is not None
             else None,
@@ -946,6 +982,11 @@ class HistorySerializer(serializers.Serializer):
             "notes": instance.notes
             if hasattr(instance, "notes") and instance.notes is not None
             else None,
+            "review_visibility": getattr(instance, "review_visibility", None),
+            "review_contains_spoilers": bool(
+                getattr(instance, "review_contains_spoilers", False)
+            ),
+            "review_url": review_service.review_path(instance),
             "source": instance.entry_source
             if hasattr(instance, "entry_source") and instance.entry_source is not None
             else None,
@@ -1147,6 +1188,7 @@ class MediaSerializer(serializers.ModelSerializer):
                 or getattr(instance, "status", None)
             ),
             "progress": instance.progress if hasattr(instance, "progress") else None,
+            "progress_volumes": getattr(instance, "progress_volumes", None),
             "episodes_left": episodes_left,
             "total_episodes_left": total_episodes_left,
             # `progress` is always this single entry's own value (this play,
@@ -1169,6 +1211,11 @@ class MediaSerializer(serializers.ModelSerializer):
             else None,
             "end_date": instance.end_date if hasattr(instance, "end_date") else None,
             "notes": instance.notes if hasattr(instance, "notes") else None,
+            "review_visibility": getattr(instance, "review_visibility", None),
+            "review_contains_spoilers": bool(
+                getattr(instance, "review_contains_spoilers", False)
+            ),
+            "review_url": review_service.review_path(instance),
             "source": instance.entry_source if hasattr(instance, "entry_source") else None,
             "lists": lists,
             "next_episode": next_episode,
@@ -1235,6 +1282,7 @@ class UntrackedMediaSerializer(serializers.Serializer):
             "scored_at": None,
             "status": None,
             "progress": None,
+            "progress_volumes": None,
             "episodes_left": None,
             "total_episodes_left": None,
             "progress_scope": None,

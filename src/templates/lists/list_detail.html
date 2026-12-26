@@ -17,7 +17,6 @@
   {% include "app/components/filter_toolbar_scripts.html" %}
   {% url 'list_detail' custom_list.public_reference as list_filter_endpoint %}
   {# Form CSS lives in the content block so boosted navigation keeps it #}
-  {% if form %}{{ form.media.css }}{% endif %}
   {# Editors' bulk selection spans the header too: its Select Items button lives there. #}
   {% if can_edit %}<div x-data="bulkSelection('list-bulk-action-data', 'bulk-action-refresh')">{% endif %}
   <div data-page-slot="list-detail-header">
@@ -68,12 +67,39 @@
       JSON.parse(document.getElementById('list-filter-data')?.textContent || '{}'),
       { available: [{% for entry in media_type_breakdown %}{ value: '{{ entry.value }}', label: '{{ entry.value|media_type_readable|escapejs }}' }{% if not forloop.last %}, {% endif %}{% endfor %}] },
     ),
-    showModal: false,
     listInfoOpen: false,
     isOrderEditing: false,
     canEdit: {% if can_edit %}true{% else %}false{% endif %},
     sort: '{{ current_sort }}',
     direction: '{{ current_direction|default:'desc' }}',
+    sortDefaultSaved: { sort: '{{ sort_default_state.sort|default:'' }}', direction: '{{ sort_default_state.direction|default:'' }}' },
+    sortDefaultOverride: { sort: '{{ sort_default_state.override.sort|default:'' }}', direction: '{{ sort_default_state.override.direction|default:'' }}' },
+    sortDefaultGlobal: { sort: '{{ sort_default_state.global.sort|default:'' }}', direction: '{{ sort_default_state.global.direction|default:'' }}' },
+    sortDefaultSource: '{{ sort_default_state.source|default:'' }}',
+    pairLabel(pair) {
+      return pair && pair.sort ? (this.sortLabels[pair.sort] || pair.sort) + ' ' + (pair.direction === 'asc' ? '↑' : '↓') : '';
+    },
+    sortDefaultStatus() {
+      if (this.sortDefaultOverride.sort) return '{% translate "Saved for this list" %}';
+      if (this.sortDefaultSource === 'smart_rule') return '{% translate "Own list order" %}';
+      return '{% translate "Using your global default" %}';
+    },
+    saveSortDefault(scope) {
+      fetch('{% url "list_sort_default" custom_list.id %}', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]')?.value || '',
+        },
+        body: JSON.stringify({ scope, sort: this.sort, direction: this.direction }),
+      }).then(response => response.ok ? response.json() : Promise.reject(new Error(String(response.status))))
+        .then(data => {
+          this.sortDefaultSaved = data.effective;
+          this.sortDefaultOverride = data.override || { sort: '', direction: '' };
+          this.sortDefaultGlobal = data.global || { sort: '', direction: '' };
+          this.sortDefaultSource = data.source;
+        }).catch(() => {});
+    },
     layout: '{{ current_layout|default:'grid' }}',
     renderedLayout: '{{ current_layout|default:'grid' }}',
     query: '{{ request.GET.q|default:''|escapejs }}',
@@ -115,7 +141,6 @@
          });
          $watch('isOrderEditing', v => v ? initListSortable(layout) : destroyListSortable());
        "
-       @open-list-edit-modal.window="showModal = true"
        @open-list-information.window="listInfoOpen = true">
 
     <div data-list-detail-page-root data-props-id="list-detail-page-model">
@@ -173,7 +198,7 @@
         <div class="relative filter-control hidden md:block"
              :class="searchMode ? 'grow min-w-0' : 'shrink-0'"
              @click.outside="if (searchMode) { searchMode = false; }">
-          <button class="flex items-center px-2 py-2 rounded-md text-[var(--color-text-secondary)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
+          <button class="flex items-center px-2 py-2 ui-corner text-[var(--color-text-secondary)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
                   x-cloak
                   x-show="!searchMode"
                   @click="searchMode = true; $nextTick(() => $refs.listSearchInput?.focus())"
@@ -211,7 +236,7 @@
 
           {# Filter by Status #}
           <div class="relative filter-control" x-data="{ open: false }">
-            <button class="flex items-center gap-2 px-2 py-2 rounded-md text-[var(--color-text-secondary)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
+            <button class="flex items-center gap-2 px-2 py-2 ui-corner text-[var(--color-text-secondary)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
                     @click="open = !open"
                     type="button">
               {% include "app/icons/funnel.svg" with classes="w-4 h-4" %}
@@ -265,9 +290,9 @@
           {# Sort by #}
           <div class="relative filter-control"
                x-show="layout !== 'tiers'"
-               x-data="{ sortOpen: false }"
-               @click.outside="sortOpen = false">
-            <button class="h-10 flex items-center gap-2 px-4 bg-indigo-600 text-white rounded-md hover:bg-indigo-700 transition-colors cursor-pointer"
+               x-data="{ sortOpen: false, sortDefaultOpen: false }"
+               @click.outside="sortOpen = false; sortDefaultOpen = false">
+            <button class="h-10 flex items-center gap-2 px-4 bg-indigo-600 text-white ui-corner hover:bg-indigo-700 transition-colors cursor-pointer"
                     x-cloak
                     x-show="sort === 'custom' && canEdit && isOrderEditing"
                     @click="isOrderEditing = false; sortOpen = false"
@@ -279,7 +304,7 @@
             <div class="inline-flex"
                  x-cloak
                  x-show="!(sort === 'custom' && canEdit && isOrderEditing)">
-              <button class="flex items-center gap-2 px-2 py-2 rounded-md text-[var(--color-text-secondary)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
+              <button class="flex items-center gap-2 px-2 py-2 ui-corner text-[var(--color-text-secondary)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
                       @click="sortOpen = !sortOpen"
                       type="button">
                 <span class="text-sm" x-text="sortLabels[sort] || sort"></span>
@@ -321,6 +346,7 @@
                  x-transition:leave-end="transform opacity-0 scale-95">
               {% for value, label in sort_choices %}
                 <button hx-get="{% url 'list_detail' custom_list.public_reference %}"
+                        x-show="!sortDefaultOpen"
                         hx-target="#items-view"
                         hx-include="#filter-form"
                         hx-indicator="#loading-indicator"
@@ -331,9 +357,47 @@
               {% endfor %}
               <button class="block w-full px-4 py-2 text-left text-sm border-t border-gray-700 text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
                       x-cloak
-                      x-show="sort === 'custom' && canEdit"
+                      x-show="sort === 'custom' && canEdit && !sortDefaultOpen"
                       @click="isOrderEditing = true; sortOpen = false"
                       type="button">{% translate "Edit Item Order" %}</button>
+              {% if sort_default_state %}
+                <button class="block w-full px-4 py-2 text-left text-sm border-t border-gray-700 text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
+                        x-show="!sortDefaultOpen"
+                        @click="sortDefaultOpen = true"
+                        type="button">
+                  {% translate "Save as default" %}
+                  <span class="float-right text-xs" x-text="pairLabel(sortDefaultSaved)"></span>
+                </button>
+                <div x-cloak x-show="sortDefaultOpen">
+                  <button class="block w-full px-4 py-2 text-left text-sm text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
+                          @click="sortDefaultOpen = false"
+                          type="button">‹ {% translate "Save as default" %}</button>
+                  <div class="px-4 py-1 text-xs font-semibold text-[var(--color-text-muted)]" x-text="(sortLabels[sort] || sort) + ' · ' + (direction === 'asc' ? '{% translate "ascending" %}' : '{% translate "descending" %}')"></div>
+                  <button class="flex w-full px-4 py-2 text-left text-sm text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
+                          @click="saveSortDefault('list'); sortOpen = false; sortDefaultOpen = false"
+                          type="button">
+                    <span>{% translate "For this list" %}</span>
+                    <span class="ml-auto text-xs" x-text="pairLabel(sortDefaultOverride)"></span>
+                  </button>
+                  <button class="flex w-full px-4 py-2 text-left text-sm text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
+                          @click="saveSortDefault('global'); sortOpen = false; sortDefaultOpen = false"
+                          type="button">
+                    <span>{% translate "For all lists" %}</span>
+                    <span class="ml-auto text-xs" x-text="pairLabel(sortDefaultGlobal)"></span>
+                  </button>
+                  <button class="flex w-full px-4 py-2 text-left text-sm border-t border-gray-700 text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] transition-colors cursor-pointer disabled:opacity-50"
+                          :disabled="!sortDefaultOverride.sort"
+                          @click="saveSortDefault('clear'); sortOpen = false; sortDefaultOpen = false"
+                          type="button">
+                    <span>{% translate "Use global default" %}</span>
+                    <span class="ml-auto text-xs" x-text="pairLabel(sortDefaultGlobal)"></span>
+                  </button>
+                  <div class="px-4 py-2 text-xs text-[var(--color-text-muted)]">
+                    <span x-text="sortDefaultStatus()"></span>
+                    <span class="float-right" x-text="pairLabel(sortDefaultSaved)"></span>
+                  </div>
+                </div>
+              {% endif %}
             </div>
           </div>
 
@@ -346,41 +410,8 @@
               </div>
             {% endif %}
 
-            <div class="flex rounded-md overflow-hidden border border-gray-700 layout-toggle">
-              <button hx-get="{% url 'list_detail' custom_list.public_reference %}"
-                      hx-target="#items-view"
-                      hx-include="#filter-form"
-                      hx-indicator="#loading-indicator"
-                      class="p-2 cursor-pointer"
-                      :class="layout === 'grid' ? 'bg-indigo-600 text-white' : 'bg-[var(--color-surface-strong)] hover:bg-[var(--color-surface-hover)]'"
-                      title="{% translate "Grid View" %}"
-                      @click="layout = 'grid'"
-                      type="button">
-                {% include "app/icons/four-square.svg" with classes="w-5 h-5" %}
-              </button>
-              <button hx-get="{% url 'list_detail' custom_list.public_reference %}"
-                      hx-target="#items-view"
-                      hx-include="#filter-form"
-                      hx-indicator="#loading-indicator"
-                      class="p-2 cursor-pointer"
-                      :class="layout === 'table' ? 'bg-indigo-600 text-white' : 'bg-[var(--color-surface-strong)] hover:bg-[var(--color-surface-hover)]'"
-                      title="{% translate "Table View" %}"
-                      @click="layout = 'table'"
-                      type="button">
-                {% include "app/icons/table.svg" with classes="w-5 h-5" %}
-              </button>
-              <button hx-get="{% url 'list_detail' custom_list.public_reference %}"
-                      hx-target="#items-view"
-                      hx-include="#filter-form"
-                      hx-indicator="#loading-indicator"
-                      class="p-2 cursor-pointer"
-                      :class="layout === 'tiers' ? 'bg-indigo-600 text-white' : 'bg-[var(--color-surface-strong)] hover:bg-[var(--color-surface-hover)]'"
-                      title="{% translate "Tier View" %}"
-                      @click="layout = 'tiers'; isOrderEditing = false"
-                      type="button">
-                {% include "app/icons/list.svg" with classes="w-5 h-5" %}
-              </button>
-            </div>
+            {% url 'list_detail' custom_list.public_reference as view_toggle_url %}
+            {% view_toggle endpoint=view_toggle_url target="#items-view" form_id="filter-form" indicator="#loading-indicator" value=current_layout tiers=True %}
           </div>
         </div>
       </div>
@@ -432,16 +463,16 @@
               {% if can_edit %}
                 <p class="text-[var(--color-text-muted)] mb-6">{% translate "Start adding your favorite media to build your collection" %}</p>
                 <div class="pt-4 flex flex-col sm:flex-row gap-3 justify-center">
-                  <a href="{{ 'all'|browse_url }}" class="px-4 py-2 bg-indigo-600 text-white rounded-md hover:bg-indigo-700 transition-colors">{% translate "Browse Media" %}</a>
+                  <a href="{{ 'all'|browse_url }}" class="px-4 py-2 bg-indigo-600 text-white ui-corner hover:bg-indigo-700 transition-colors">{% translate "Browse Media" %}</a>
                   {% if custom_list.can_recommend %}
                     <a href="{% url 'recommend_item' custom_list.id %}"
-                       class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-md transition-colors">{% translate "Add Recommendation" %}</a>
+                       class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white ui-corner transition-colors">{% translate "Add Recommendation" %}</a>
                   {% endif %}
                 </div>
               {% elif custom_list.can_recommend %}
                 <p class="text-[var(--color-text-muted)] mb-6">{% translate "Be the first to recommend something!" %}</p>
                 <div class="pt-4">
-                  <a href="{% url 'recommend_item' custom_list.id %}" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-md transition-colors">{% translate "Add Recommendation" %}</a>
+                  <a href="{% url 'recommend_item' custom_list.id %}" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white ui-corner transition-colors">{% translate "Add Recommendation" %}</a>
                 </div>
               {% else %}
                 <p class="text-[var(--color-text-muted)]">{% translate "This list is empty" %}</p>
@@ -459,16 +490,16 @@
             {% if can_edit %}
               <p class="text-[var(--color-text-muted)] mb-6">{% translate "Start adding your favorite media to build your collection" %}</p>
               <div class="pt-4 flex flex-col sm:flex-row gap-3 justify-center">
-                <a href="{{ 'all'|browse_url }}" class="px-4 py-2 bg-indigo-600 text-white rounded-md hover:bg-indigo-700 transition-colors">{% translate "Browse Media" %}</a>
+                <a href="{{ 'all'|browse_url }}" class="px-4 py-2 bg-indigo-600 text-white ui-corner hover:bg-indigo-700 transition-colors">{% translate "Browse Media" %}</a>
                 {% if custom_list.can_recommend %}
                   <a href="{% url 'recommend_item' custom_list.id %}"
-                     class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-md transition-colors">{% translate "Add Recommendation" %}</a>
+                     class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white ui-corner transition-colors">{% translate "Add Recommendation" %}</a>
                 {% endif %}
               </div>
             {% elif custom_list.can_recommend %}
               <p class="text-[var(--color-text-muted)] mb-6">{% translate "Be the first to recommend something!" %}</p>
               <div class="pt-4">
-                <a href="{% url 'recommend_item' custom_list.id %}" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-md transition-colors">{% translate "Add Recommendation" %}</a>
+                <a href="{% url 'recommend_item' custom_list.id %}" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white ui-corner transition-colors">{% translate "Add Recommendation" %}</a>
               </div>
             {% else %}
               <p class="text-[var(--color-text-muted)]">{% translate "This list is empty" %}</p>
@@ -496,7 +527,6 @@
 {# djlint:on #}
 
 {% block js %}
-  {% if form %}{{ form.media.js }}{% endif %}
   <script src="{% static 'js/listTiers.js' %}{% get_static_file_mtime 'js/listTiers.js' %}"></script>
 
   <script>

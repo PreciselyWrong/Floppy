@@ -111,8 +111,8 @@ export function connectionSettingsModel(credentials, pageLabels = {}) {
       personalSaved: translated(labels, 'Personal key saved'),
       personalRemoved: translated(labels, 'Personal key removed'),
       personalError: translated(labels, 'Could not save the personal key. Try again.'),
-      instanceHelp: translated(labels, 'These credentials are shared across the instance.'),
-      personalHelp: translated(labels, 'Your key may avoid shared instance or bundled rate limits.'),
+      instanceHelp: translated(labels, 'Shared by everyone. Blank keeps the fallback.'),
+      personalHelp: translated(labels, 'Only for you. Avoids shared rate limits.'),
       fallback: translated(labels, 'Leave a field blank to keep the current fallback.'),
       getKey: getKeyLabel,
       readOnly: translated(labels, 'Read-only'),
@@ -245,7 +245,6 @@ export function ProviderSettingsView({
   onCopy,
   accountContent,
   palette = {},
-  buttonPalette = {},
 }) {
   const [setupHint, setSetupHint] = useState(null);
   if (!model) return null;
@@ -274,40 +273,35 @@ export function ProviderSettingsView({
   for (const section of sections) {
     if (section === 'credentials' && credentials) {
       const card = connectionSettingsModel(credentials, pageLabels);
-      const heading = credentials.heading || translated(combinedLabels(credentials, pageLabels), 'Provider credentials');
       const keyLabel = (credentials.getKeyLabel || translated(combinedLabels(credentials, pageLabels), 'Get a key from {name}'))
         .replace('{name}', credentials.label || credentials.providerLabel || 'the provider');
       const keyAction = credentials.getKeyUrl
         ? () => onOpenLink?.(credentials.getKeyUrl)
         : undefined;
+      // One heading per group: the group names itself, so no section title sits over it (C-HEADING).
       rendered.push(<React.Fragment key="credentials">
-        <View style={styles.headingRow}>
-          {heading ? <SectionHeading palette={colors}>{heading}</SectionHeading> : null}
-          {credentials.setupHint
-            ? <Chip testID="provider-key-link" label={keyLabel} link hasPopup onPress={() => setSetupHint(credentials)} palette={keyPalette} />
-            : credentials.getKeyUrl
-              ? <Chip testID="provider-key-link" label={keyLabel} link onPress={keyAction}
-                  {...(linkPropsForUrl?.(credentials.getKeyUrl) || {})} palette={keyPalette} />
-              : null}
-        </View>
-        <ConnectionSettings model={card} onSave={onSave} onClear={onClear} showKeyLink={false}
-          onOpenLink={onOpenLink} onSetDefault={onSetDefault} palette={palette} buttonPalette={buttonPalette} />
+        <ConnectionSettings model={{ ...card, getKeyLabel: keyLabel, getKeyUrl: credentials.getKeyUrl }}
+          showKeyLink={Boolean(credentials.setupHint || credentials.getKeyUrl)}
+          keyLink={credentials.setupHint ? { onPress: () => setSetupHint(credentials) }
+            : { onPress: keyAction, linkProps: linkPropsForUrl?.(credentials.getKeyUrl) || {} }}
+          onSave={onSave} onClear={onClear}
+          onOpenLink={onOpenLink} onSetDefault={onSetDefault} palette={palette} />
       </React.Fragment>);
     }
     if (section === 'account' && account) {
       const card = accountSettingsModel(account, pageLabels);
       const heading = account.heading || translated(combinedLabels(account, pageLabels), 'Connection settings');
       rendered.push(<React.Fragment key="account">
-        {heading ? <SectionHeading palette={colors}>{heading}</SectionHeading> : null}
+        {accountContent && heading ? <SectionHeading palette={colors}>{heading}</SectionHeading> : null}
         {accountContent || <AccountSettings model={card} onConnect={onConnect} onDisconnect={onDisconnect}
-          onFollowUp={followUp => (onFollowUp || onOpenLink)?.(followUp?.url)} palette={palette} buttonPalette={buttonPalette} />}
+          onFollowUp={followUp => (onFollowUp || onOpenLink)?.(followUp?.url)} palette={palette} />}
       </React.Fragment>);
     }
     if (section === 'guides') {
       if (model.guidesSessionRequired) rendered.push(<Text key="guide-session-required" style={{ color: colors.textMuted, fontSize: 14, lineHeight: 20 }}>Sign in with your username and password to manage this.</Text>);
-      guides.forEach((guide, index) => rendered.push(<SetupGuide key={`guide-${index}`}
+      guides.forEach((guide, index) => rendered.push(<SetupGuide key={`guide-${index}`} grouped
         {...setupGuideProps(guide, copy, pageLabels)} onCopy={onCopy} onOpenLink={onOpenLink}
-        palette={palette} buttonPalette={buttonPalette} />));
+        palette={palette} />));
     }
   }
 
@@ -324,6 +318,5 @@ export function ProviderSettingsView({
 
 const styles = StyleSheet.create({
   stack: { gap: 12 },
-  headingRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   heading: { fontSize: 18, fontWeight: '600', lineHeight: 26, flexShrink: 1, minWidth: 0 },
 });

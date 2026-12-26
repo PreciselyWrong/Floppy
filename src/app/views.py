@@ -75,6 +75,7 @@ from app.activity_builders import (
 )
 from app.bulk_action_views import (
     bulk_collection_quick_add,
+    bulk_delete,
     bulk_show_plays_start,
     bulk_show_plays_status,
     bulk_status_update,
@@ -285,7 +286,9 @@ from app.music_views import (
     music_artist_details,
     music_repair_status,
     music_track_details,
+    music_track_details_no_album,
     music_track_notes,
+    music_track_play,
     prefetch_artist_covers,
     prefetch_artist_relation_images,
     sync_artist_discography_view,
@@ -317,6 +320,7 @@ from app.providers import (
     tmdb,
 )
 from app.public_reviews import ReviewTarget, providers_for_target
+from app.quick_dates import quick_progress_time
 from app.save_views import (
     episode_bulk_save,
     episode_drop,
@@ -329,6 +333,7 @@ from app.save_views import (
 from app.score_views import (
     _collect_music_history_day_keys_for_album_ids,
     _collect_music_history_day_keys_for_artist,
+    detail_score_poll,
     update_album_score,
     update_artist_score,
     update_episode_score,
@@ -347,6 +352,7 @@ from app.services import (
     anime_migration,
     bulk_episode_tracking,
     bulk_music_tracking,
+    manual_music,
     metadata_resolution,
 )
 from app.services import game_lengths as game_length_services
@@ -391,6 +397,8 @@ from app.statistics_views import (
     refresh_statistics,
     select_featured_person,
     statistics,
+    statistics_detail,
+    statistics_export_view,
     statistics_talent_fragment,
     update_statistics_compare_mode,
     update_statistics_media_types,
@@ -403,11 +411,13 @@ from app.tag_views import (
     _render_tag_modal_response,
     _resolve_detail_tag_genres,
     _user_tags_for_item,
+    favorite_toggle,
     tag_bulk_toggle,
     tag_create,
     tag_delete,
     tag_index,
     tag_item_toggle,
+    tag_people,
     tags_modal,
 )
 from app.templatetags import app_tags
@@ -455,6 +465,15 @@ TRAKT_SERIES_GRAPH_MAX_POLLS = 12
 def serve_image_cache(request, token):
     """Serve an approved provider image from the public derived-data cache."""
     return image_cache.serve_cached_image(token, request)
+
+
+@login_not_required
+@require_GET
+def serve_local_archive(request, token):
+    """Serve retained artwork for a tracked entity without provider access."""
+    from app import local_archive
+
+    return local_archive.serve_archived_image(token, request)
 
 
 def home(request):
@@ -514,6 +533,7 @@ def home(request):
 
         deferred_groups = [
             {
+                "key": group.get("key"),
                 "media_type": group["media_type"],
                 "label": group["label"],
                 "icon_svg": group["icon_svg"],
@@ -901,6 +921,10 @@ def progress_edit(request, media_type, instance_id):
                 increase_kwargs["watch_operation_id"] = request.POST.get(
                     "watch_operation_id"
                 )
+            media.quick_time = quick_progress_time(
+                request.headers.get("X-Timezone"),
+                keep_instant=False,
+            )
             media.increase_progress(**increase_kwargs)
         except ValidationError:
             return HttpResponseBadRequest("Invalid watch operation")
@@ -927,12 +951,48 @@ def progress_edit(request, media_type, instance_id):
 
     context = {
         "media": media,
+        "library_card": request.POST.get("library_card") == "1",
     }
-    return render(
+    response = render(
         request,
         "app/components/progress_changer.html",
         context,
     )
+    # Tell every React card for this item its new status, so a Home or library
+    # card's chip follows the quick update without a page reload. Library
+    # cards also get their refreshed progress bar and lines.
+    from app.card_events import add_card_update
+    from app.card_surfaces import card_context
+
+    extra = None
+    if request.POST.get("library_card") == "1" and media_type in {
+        MediaTypes.TV.value,
+        MediaTypes.SEASON.value,
+    }:
+        card_ctx = card_context(
+            {
+                "user": request.user,
+                "request": request,
+                "csrf_token": get_token(request),
+            },
+            "library",
+            {
+                "media": media,
+                "item": media.item,
+                "title": media.item,
+                "card_media_type": media_type,
+                "image_override": getattr(media, "card_image_override", None)
+                or media.item.image,
+                "image_source": getattr(media, "card_image_source", None) or "primary",
+                "enable_bulk_select": True,
+            },
+        )
+        card_model = (card_ctx.get("react_props") or {}).get("model") or {}
+        extra = {
+            "progressBar": card_model.get("progressBar"),
+            "lines": card_model.get("lines"),
+        }
+    return add_card_update(response, media.item, media, request.user, extra)
 
 
 @login_not_required
@@ -1561,17 +1621,59 @@ def _create_manual_podcast_show(request, form):
     return redirect("create_entry")
 
 
+def _create_manual_music(request, form):
+    """Create a music track with its manual Artist, optional Album and Track."""
+    item = form.save(commit=False)
+    updated_request = request.POST.copy()
+    updated_request.update({"source": item.source, "media_id": item.media_id})
+    if updated_request.get("progress") in (None, ""):
+        updated_request["progress"] = "0"
+    media_form = get_form_class(item.media_type)(updated_request, user=request.user)
+    if not media_form.is_valid():
+        logger.error(media_form.errors.as_json())
+        helpers.form_error_messages(media_form, request)
+        return redirect("create_entry")
+
+    try:
+        item, _music = manual_music.save_manual_music(
+            user=request.user,
+            item_form=form,
+            tracker_form=media_form,
+            item=item,
+        )
+    except manual_music.ManualMusicError as error:
+        logger.exception("Manual music validation failed")
+        for field, messages_for_field in error.errors.items():
+            for message in messages_for_field:
+                messages.error(request, f"{field}: {message}")
+        return redirect("create_entry")
+    except IntegrityError:
+        logger.exception("Manual music could not be created")
+        messages.error(
+            request,
+            gettext("This music entry already exists in the database."),
+        )
+        return redirect("create_entry")
+
+    msg = gettext("%(value_1)s added successfully.") % {"value_1": item}
+    messages.success(request, msg)
+    logger.info(msg)
+    return redirect("create_entry")
+
+
 @require_http_methods(["GET", "POST"])
 def create_entry(request):
     """Return the form for manually adding media items."""
     if request.method == "GET":
-        media_types = MediaTypes.values
         return render(
             request,
             "app/create_entry.html",
             {
-                "media_types": media_types,
-                "default_status": helpers.default_status_for_new_entry(),
+                "manual_entry_props": {
+                    "csrfToken": get_token(request),
+                    "loading": gettext("Loading..."),
+                    "retry": gettext("Try again"),
+                },
             },
         )
 
@@ -1585,6 +1687,9 @@ def create_entry(request):
 
     if form.cleaned_data["media_type"] == MediaTypes.PODCAST.value:
         return _create_manual_podcast_show(request, form)
+
+    if form.cleaned_data["media_type"] == MediaTypes.MUSIC.value:
+        return _create_manual_music(request, form)
 
     # Try to save the item
     try:
@@ -1668,7 +1773,7 @@ def search_parent_tv(request):
         user=request.user,
         item__source=Sources.MANUAL.value,
         item__media_type=MediaTypes.TV.value,
-        item__title__icontains=query,
+        item__title__folded__contains=query,
     )[:5]
 
     payload = _parent_picker_payload(
@@ -1714,7 +1819,7 @@ def search_parent_season(request):
         user=request.user,
         item__source=Sources.MANUAL.value,
         item__media_type=MediaTypes.SEASON.value,
-        item__title__icontains=query,
+        item__title__folded__contains=query,
     )[:5]
 
     payload = _parent_picker_payload(
@@ -2222,6 +2327,7 @@ __all__ = [
     "artist_save",
     "artist_track_modal",
     "bulk_collection_quick_add",
+    "bulk_delete",
     "bulk_episode_tracking",
     "bulk_music_tracking",
     "bulk_show_plays_start",
@@ -2250,6 +2356,7 @@ __all__ = [
     "defaultdict",
     "delete_all_album_plays_view",
     "delete_all_artist_plays_view",
+    "detail_score_poll",
     "discover",
     "discover_action",
     "discover_page",
@@ -2262,6 +2369,7 @@ __all__ = [
     "episode_history_poll",
     "episode_save",
     "exception_summary",
+    "favorite_toggle",
     "formats",
     "game_length_services",
     "get_object_or_404",
@@ -2291,7 +2399,9 @@ __all__ = [
     "music_artist_details",
     "music_repair_status",
     "music_track_details",
+    "music_track_details_no_album",
     "music_track_notes",
+    "music_track_play",
     "openlibrary",
     "parse_date",
     "person_detail",
@@ -2334,6 +2444,8 @@ __all__ = [
     "song_save",
     "static",
     "statistics",
+    "statistics_detail",
+    "statistics_export_view",
     "statistics_talent_fragment",
     "stats",
     "studio_detail",
@@ -2348,6 +2460,7 @@ __all__ = [
     "tag_delete",
     "tag_index",
     "tag_item_toggle",
+    "tag_people",
     "tags_modal",
     "time",
     "toggle_pinned_provider",

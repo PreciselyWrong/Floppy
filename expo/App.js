@@ -3,11 +3,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, BackHandler, Image, SafeAreaView, ScrollView, StyleSheet, View } from 'react-native';
 import { getActiveAuthSession, subscribeAuthSession } from './app/data/authSession';
 import { restoreAuthSession } from './app/data/authTransport';
+import { useNowPlayingSurface } from './app/data/useNowPlayingSurface';
+import { playbackDetailItem } from './app/data/playbackTransport';
 import { useSafeAreaKeyboardOverlap } from './app/data/useKeyboardOverlap';
 import { EXTRA_SCREENS } from './app/extraScreens';
 import { installNativeIconRenderer } from './app/iconRenderer';
 import { installNativeCardMenu } from './app/surfaces/cardMenuInstall';
 import floppyLogo from './assets/floppy-logo.png';
+import AnimeSeasonsScreen from './app/screens/AnimeSeasonsScreen';
 import AuthScreen from './app/screens/AuthScreen';
 import CalendarScreen from './app/screens/CalendarScreen';
 import DetailScreen from './app/screens/DetailScreen';
@@ -20,9 +23,13 @@ import ListsScreen from './app/screens/ListsScreen';
 import SearchScreen from './app/screens/SearchScreen';
 import SettingsScreen from './app/screens/SettingsScreen';
 import ProgressScreen from './app/screens/ProgressScreen';
+import RatingsScreen from './app/screens/RatingsScreen';
 import StatisticsScreen from './app/screens/StatisticsScreen';
 import ShellSlot from './app/surfaces/ShellSlot';
+import { runClaimedBack } from './app/surfaces/shellContext';
 import NativeRoot from './app/surfaces/NativeRoot';
+import SystemToolbarMenu from './app/surfaces/SystemToolbarMenu';
+import { SystemMenuContext } from '../frontend/ui/FilterBar';
 import { statusBarInset } from './app/status-bar-inset';
 import { palette } from './app/theme';
 
@@ -45,6 +52,8 @@ const STACK_SCREENS = {
   Lists: ListsScreen,
   History: HistoryScreen,
   Progress: ProgressScreen,
+  AnimeSeasons: AnimeSeasonsScreen,
+  Ratings: RatingsScreen,
   Statistics: StatisticsScreen,
   Search: SearchScreen,
   ...EXTRA_SCREENS,
@@ -69,13 +78,17 @@ function SignedOutEntrance() {
   </SafeAreaView>;
 }
 
-export default function App() {
+export default function App({ playbackSession }) {
   const [session, setSession] = useState(() => getActiveAuthSession());
   const [restoring, setRestoring] = useState(true);
   const [tab, setTab] = useState('home');
   const [libraryType, setLibraryType] = useState('movie');
+  const [libraryQuery, setLibraryQuery] = useState('');
+  const [libraryNonce, setLibraryNonce] = useState(0);
   const [stack, setStack] = useState([]);
   const [tabHistory, setTabHistory] = useState([]);
+  const surface = useNowPlayingSurface(session, restoring);
+  const openedSurface = useRef('');
   const navigate = (screen, params) => {
     // Music and podcast library rows are song and episode trackers whose
     // detail surfaces live on the Music screen, which reads the row payload
@@ -93,22 +106,37 @@ export default function App() {
     if (screen === 'Library' && !params?.query && !params?.tag) { openTab('library', params?.mediaType); return; }
     setStack(current => [...current, { screen, params }]);
   };
-  const openTab = (next, mediaType = libraryType) => {
+  // Keeps a screen's own state (Search's filters) in its history entry, so Back returns to it.
+  const replaceParams = changes => setStack(current => current.map((entry, index) => (
+    index === current.length - 1 ? { ...entry, params: { ...entry.params, ...changes } } : entry)));
+  const openTab = (next, mediaType = libraryType, query = '') => {
+    // Every Library entry carries its query (the explicit unfiltered parent
+    // query or a saved view's) and a fresh nonce, so re-tapping the current
+    // media type remounts the library instead of keeping its filters (#2294).
+    if (next === 'library') {
+      setLibraryQuery(query);
+      setLibraryNonce(current => current + 1);
+    }
     if (next === 'home') setTabHistory([]);
     else if (next !== tab || mediaType !== libraryType) {
-      setTabHistory(current => [...current, { tab, libraryType, stack }]);
+      setTabHistory(current => [...current, { tab, libraryType, libraryQuery, libraryNonce, stack }]);
     }
     setStack([]);
     setLibraryType(mediaType);
     setTab(next);
   };
   const back = () => {
+    if (runClaimedBack()) return;
     if (stack.length) { setStack(current => current.slice(0, -1)); return; }
     const previous = tabHistory[tabHistory.length - 1];
     setTabHistory(current => current.slice(0, -1));
     setStack(previous?.stack || []);
     setTab(previous?.tab || 'home');
-    if (previous) setLibraryType(previous.libraryType);
+    if (previous) {
+      setLibraryType(previous.libraryType);
+      setLibraryQuery(previous.libraryQuery || '');
+      setLibraryNonce(previous.libraryNonce || 0);
+    }
   };
   const active = stack[stack.length - 1];
   const canGoBack = Boolean(active) || tab !== 'home' || tabHistory.length > 0;
@@ -127,6 +155,16 @@ export default function App() {
     });
     return () => subscription.remove();
   }, []);
+
+  useEffect(() => {
+    if (playbackSession && surface?.sessionId === playbackSession && openedSurface.current !== playbackSession) {
+      openedSurface.current = playbackSession;
+      navigate('Detail', { item: playbackDetailItem(surface) });
+    }
+    if (!playbackSession) openedSurface.current = '';
+    // Navigation uses the current stack through a functional update.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playbackSession, surface]);
 
   // Web requires a session before it renders any app page; native does the
   // same instead of showing a demo library that looks like real data.
@@ -165,16 +203,19 @@ export default function App() {
     if (base && base !== '/' && path.startsWith(`${base}/`)) path = path.slice(base.length);
     if (path === '/') { openTab('home'); return; }
     if (path === '/discover') { openTab('discover'); return; }
+    if (path === '/discover/anime-seasons' || path === '/discover/anime-seasons/') { navigate('AnimeSeasons', { query: Object.fromEntries(new URLSearchParams(search)) }); return; }
     if (path === '/calendar') { openTab('calendar'); return; }
     if (path.startsWith('/settings') || path === '/appearance') { openTab('settings'); return; }
     if (path === '/create') { navigate('Search', { createEntry: true }); return; }
     const media = path.match(/^\/medialist\/([^/?#]+)/);
-    if (media) { openTab('library', media[1]); return; }
+    if (media) { openTab('library', media[1], search.replace(/^\?/, '')); return; }
     if (path.startsWith('/collection')) { navigate('Collection'); return; }
+    if (path.startsWith('/import/netflix')) { navigate('NetflixReview'); return; }
     if (path.startsWith('/history')) { navigate('History', { savedQuery: search }); return; }
     if (/^\/list\/[^/]+\/?$/.test(path) && item?.id) { navigate('ListDetail', { list: { id: item.id } }); return; }
     if (path.startsWith('/lists')) { navigate('Lists'); return; }
     if (path === '/progress' || path === '/progress/') { navigate('Progress'); return; }
+    if (path === '/ratings' || path === '/ratings/') { navigate('Ratings', { query: search }); return; }
     if (path.startsWith('/statistics')) { navigate('Statistics'); return; }
     if (path.startsWith('/tags')) { navigate('Tags'); return; }
     // Music artist/album detail pages map onto the Music screen; the album
@@ -192,6 +233,10 @@ export default function App() {
     if (person) { navigate('People', { identity: { kind: 'person', source: person[1], personId: person[2] } }); return; }
     const studio = path.match(/^\/studio\/([^/]+)\/([^/?#]+)/);
     if (studio) { navigate('People', { identity: { kind: 'studio', source: studio[1], studioId: studio[2] } }); return; }
+    const franchise = path.match(/^\/franchise\/([^/]+)\/([^/?#]+)/);
+    if (franchise) { navigate('People', { identity: { kind: 'franchise', source: franchise[1], groupId: franchise[2] } }); return; }
+    const collection = path.match(/^\/collection\/([^/]+)\/([^/?#]+)/);
+    if (collection) { navigate('People', { identity: { kind: 'collection', source: collection[1], groupId: collection[2] } }); return; }
     if (path.startsWith('/podcast/show/')) { navigate('Detail', { href: path }); return; }
     if (path.includes('/details/')) { navigate('Detail', { href: path }); }
   };
@@ -202,23 +247,33 @@ export default function App() {
       : tab === 'discover' ? '/discover'
         : tab === 'calendar' ? '/calendar'
           : tab === 'settings' ? '/settings/account'
-            : tab === 'library' ? `/medialist/${libraryType}` : '';
+            : tab === 'library' ? `/medialist/${libraryType}${libraryQuery ? `?${libraryQuery}` : ''}` : '';
   const ActiveScreen = active ? STACK_SCREENS[active.screen] : TAB_SCREENS[tab];
-  const tabParams = tab === 'library' ? { mediaType: libraryType } : undefined;
+  const tabParams = tab === 'library'
+    ? { mediaType: libraryType, ...(libraryQuery ? { query: libraryQuery } : {}), nonce: libraryNonce }
+    : undefined;
 
-  return <NativeRoot style={[styles.root, { paddingTop: statusBarInset }]}>
-    <NativeStatusBar backgroundColor={palette.background} />
-    <ShellSlot standalone={active?.screen === 'Onboarding'} overlaySearch={active?.screen === 'Detail'}
+  return <AppFrame standalone={active?.screen === 'Onboarding'} overlaySearch={active?.screen === 'Detail'}
       softScrollEdge={active?.screen === 'Statistics'} active={tab} activeHref={activeHref} canGoBack={Boolean(active) || tab !== 'home'} onBack={back} onNavigate={openTab} onOpenHref={openHref}
       onOpenSearch={params => navigate('Search', params)}
       onOpenSuggestion={item => navigate('Detail', { item })}>
-      <View style={styles.body}>
-        {active
-          ? <ActiveScreen params={active.params} navigate={navigate} onBack={back} />
-          : <ActiveScreen navigate={navigate} params={tabParams} onOpenTab={openTab} />}
-      </View>
-    </ShellSlot>
-  </NativeRoot>;
+    {active
+      ? <ActiveScreen params={active.params} navigate={navigate} replaceParams={replaceParams} onBack={back} />
+      : <ActiveScreen navigate={navigate} params={tabParams} onOpenTab={openTab} />}
+  </AppFrame>;
+}
+
+// Review routes use this same boundary so safe areas, search and modal hosts
+// respond to the device pose exactly as they do on an authenticated page.
+export function AppFrame({ children, ...shell }) {
+  return <SystemMenuContext.Provider value={SystemToolbarMenu}>
+    <NativeRoot style={[styles.root, { paddingTop: statusBarInset }]}>
+      <NativeStatusBar backgroundColor={palette.background} />
+      <ShellSlot {...shell}>
+        <View style={styles.body}>{children}</View>
+      </ShellSlot>
+    </NativeRoot>
+  </SystemMenuContext.Provider>;
 }
 
 const styles = StyleSheet.create({

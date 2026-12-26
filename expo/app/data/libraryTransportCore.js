@@ -1,3 +1,4 @@
+import { clockText } from './clockText.js';
 import { mediaPath } from './detailTransportCore.js';
 
 const STATUS_LABELS = {
@@ -79,14 +80,18 @@ function progressText(row, unit) {
   if (unit === 'pages' || unit === 'chapters' || unit === 'issues') {
     return { text: String(progress), maxText: ` ${unit}` };
   }
-  if (unit === 'percent') {
+  // YouTube often reports no position, so a video at zero says nothing here.
+  if (unit === 'seconds') return { text: Number(progress) ? clockText(progress) : '', maxText: '' };
+  if (unit === 'percent' || unit === 'percentage') {
     return { text: `${progress}%`, maxText: '' };
   }
   const left = row.episodes_left;
   if (left != null) {
     return { text: String(progress), maxText: ` / ${Number(progress) + Number(left)} episodes` };
   }
-  return { text: String(progress), maxText: ' episodes' };
+  const mediaType = row.item?.library_media_type || row.item?.media_type;
+  const episodic = unit === 'episodes' || ['tv', 'season', 'anime'].includes(mediaType);
+  return { text: String(progress), maxText: episodic ? ' episodes' : '' };
 }
 
 const MEDIA_TYPE_PLURALS = {
@@ -134,6 +139,7 @@ export function mediaRowFromPayload(row) {
         trackerItemId: row.id,
         mediaType: item.media_type,
       }),
+      ...(item.season_number == null ? {} : { seasonNumber: item.season_number }),
       title,
       image: item.image || null,
     },
@@ -152,7 +158,8 @@ export function mediaRowFromPayload(row) {
       progressLabel: row.progress_unit === 'minutes' ? 'Minutes played'
         : row.progress_unit === 'pages' ? 'Pages read'
           : row.progress_unit === 'plays' ? 'Times watched'
-            : 'Progress',
+            : row.progress_unit === 'seconds' ? 'Watched up to'
+              : 'Progress',
       progressValue: row.progress == null ? '' : String(row.progress),
       progressMax: row.episodes_left != null && row.progress != null
         ? Number(row.progress) + Number(row.episodes_left)
@@ -307,8 +314,8 @@ export function mediaCardModelFromRow(row) {
   // full size for Detail.
   const image = item.card_image || item.image || null;
   const square = ['music', 'podcast'].includes(mediaType);
-  const landscape = ['game', 'boardgame', 'video'].includes(mediaType);
-  const shape = square ? 'square' : landscape ? 'landscape' : 'poster';
+  // Mirrors the web library card (media_card_model.card_shape): only videos are landscape.
+  const shape = square ? 'square' : mediaType === 'video' ? 'landscape' : 'poster';
   const score = row?.score == null ? null : Number(row.score);
   const percent = total > 0 && hasProgress ? Math.min(100, Math.max(0, (progress / total) * 100)) : null;
   const metadata = [year, progressLabel].filter(Boolean);
@@ -338,6 +345,28 @@ export function mediaCardModelFromRow(row) {
     rating: score == null ? null : { label: String(score), value: score, scaleMax: 10, rateLabel: 'Rate' },
     ratingEditable: Boolean(row?.tracked),
     actions: null,
+  };
+}
+
+// The quick -/+ changer props for a TV or Season library row, built from the
+// row already loaded (no extra request): the episode count and its total,
+// the same numbers the card's progress line shows. Other types keep their
+// counters in the tracking dialog, as on the web library.
+export function libraryProgressFromRow(row) {
+  const item = row?.item || {};
+  if (!['tv', 'season'].includes(item.media_type)) return null;
+  const progress = Number(row?.progress);
+  if (row?.progress == null || !Number.isFinite(progress)) return null;
+  const max = row.episodes_left == null ? null : progress + Number(row.episodes_left);
+  return {
+    value: String(progress),
+    max: max == null ? null : String(max),
+    unit: (max ?? progress) === 1 ? 'Episode' : 'Episodes',
+    showMax: max != null,
+    canDecrease: progress > 0,
+    canIncrease: max == null || progress < max,
+    decreaseLabel: 'Decrease progress',
+    increaseLabel: 'Increase progress',
   };
 }
 
@@ -552,6 +581,12 @@ export function createRemoteLibraryActions(request) {
         method: 'POST', json: { item_ids: [...new Set(rows.map(row => row.identity.itemId))] },
       });
     },
+    bulkDelete({ rows }) {
+      return request('/api/v1/library/bulk/delete/', {
+        method: 'POST',
+        json: { item_ids: [...new Set(rows.map(row => row.identity.itemId).filter(itemId => itemId != null))] },
+      });
+    },
     bulkAddToList({ listId, rows }) {
       return request(`/api/v1/lists/${encodeURIComponent(listId)}/items/bulk/`, {
         method: 'POST', json: { item_ids: [...new Set(rows.map(row => row.identity.itemId))] },
@@ -623,6 +658,7 @@ export function createLocalLibraryActions(reason) {
     loadTags: async () => ({ results: [] }),
     bulkStatus: async () => ({ local: true, reason }),
     bulkCollection: async () => ({ local: true, reason }),
+    bulkDelete: async () => ({ local: true, reason }),
     bulkAddToList: async () => ({ local: true, reason }),
     bulkTag: async () => ({ local: true, reason }),
     update: async () => ({ local: true, reason }),

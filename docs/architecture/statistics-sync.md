@@ -29,6 +29,18 @@ payload also reads live database state (undated items, current status and
 score, reading completions, talent), which is why a change makes every range
 stale by default while only the days it touched need rebuilding.
 
+### Title facts
+
+What every range needs to know about a title and that does not depend on the
+range (metadata row, the viewer's tags, studios, the game a video is about) is
+kept per title in the cache (`app/statistics_title_facts.py`), so ranges share
+it between rebuilds. A title's facts are dropped when a day holding it is
+rebuilt and when the rows behind them are saved or deleted (`app/signals.py`).
+Video game answers depend on rows across the library, so a change to a game, a
+video's tag or a link retires all of them. Writes that skip model signals are
+picked up after the six hour timeout. A new fact that ranges read from the
+database belongs here, with its invalidation.
+
 ## Which ranges a change reaches
 
 A mark whose reason is in `statistics_sync.DAY_ONLY_REASONS` (YouTube watch-time
@@ -69,6 +81,8 @@ durations take precedence, and audiobook listening sessions remain separate.
 Statistics Highlights uses the same day payloads for engaged titles. Range snapshots cache eligible genre, medium, decade, and platform artwork using recorded engagement among matching titles that have covers. Each candidate group keeps a small ranked set of matching posters. The Highlights model reserves the title cards’ covers and prefers unused illustrations for aggregate cards. Platform artwork follows the same collection selection and unambiguous platform metadata as the ranking. Range snapshots keep the release and personal anniversaries separately so both can appear when available. The web and API adapters use the same goal model and restrict Highest Rated by the date the score was given.
 
 Top Content groups video watches by their stored channel and totals their plays and minutes. Watches without a channel cannot be attributed and are omitted from that ranking, though their time still contributes to the overall total. Ranking artwork uses the same cached and asynchronously warmed backdrops as History, with the cover as a fallback. Country interests use the stored production-country metadata, and spoken-language interests use the title's listed languages; neither records where a viewing occurred or which audio track was played. Takeout entries explicitly marked as Google ads are excluded during import, but older stored video plays do not carry an ad marker.
+
+Your Media Story (`app/statistics_trends.py`) is built in the same range aggregate: the day walk buckets per-title activity into the stacked Plays-by-Media-Type chart's periods (day/week/month/year by span, mirroring `chooseBucket` in statistics-charts.js) through `TrendCollector`, then one batched metadata read (the rankings fields plus provider keywords, game themes, platforms and canonical author/item identities) feeds candidate generation. Grouped metadata dimensions are scored with a conditional preference baseline (median share of the relevant consumption scope) while titles and media-type surges retain consumption-baseline scoring; dimension specificity weights, within-dimension metadata specificity, historical prevalence, meaningful independent contributors and diminishing breadth refine the score. Selection keeps a bounded diverse pool, uses semantic subject identity across media scopes, escalating dimension/consecutive/subject repetition penalties, refined contributor-overlap and artwork deduplication, then a deterministic reassignment pass. The snapshot publishes a selection for all media plus one per media type (`media_story.byScope`), with template ids and structured variables for headline, subtitle, and separate observation card title/subtitle fields instead of frozen prose; `_finalize_for_read` re-localizes all text, strips diagnostics and refreshes backdrops per request. Adding it raised `SNAPSHOT_SCHEMA_VERSION` to 35 and `STATISTICS_CACHE_VERSION` to 21. The `diagnose_media_story` and `simulate_media_story` management commands expose full diagnostics (up to 50 candidates per period, original and preference-adjusted baselines, scoring factors, rejection/selection reasons, representative choices); `simulate_media_story` also exports a portable scoring-input snapshot and replays it without the production database. Diagnostics are never published in a normal snapshot.
 
 ## Durable state (`app/models/statistics.py`)
 
@@ -116,7 +130,7 @@ request a full sweep (imports, provider migrations, preference changes).
 ## The sync
 
 `statistics_sync_task(user_id)` runs `run_sync` on the background `celery`
-queue at `CELERY_TASK_PRIORITY_STATISTICS_SYNC = 1`: ahead of follow-up imports
+queue at `CELERY_TASK_PRIORITY_STATISTICS_SYNC = 2`: ahead of follow-up imports
 and backfills (3+) on that worker. Ordinary syncs are bulk derived work, so
 they never share the interactive worker's only slot with webhook scrobbles or a
 manual refresh. Urgent requests (a manual Refresh, a range that has never been
@@ -174,7 +188,7 @@ what to start: each finished range records its cost (`stats:sync:range_seconds`)
 and a task starts a further range only if it is expected to fit in what is left.
 The first range a task builds always runs, so a range dearer than a whole budget
 still gets a task of its own. At each slice and range boundary the sync also
-looks at the broker and yields when a webhook-priority (0) task is queued: the
+looks at the broker and yields when a webhook (0) or page refresh (1) is queued: the
 worker cannot be preempted, so this is how a background sync steps aside
 between slices while webhook work is waiting on the same SQLite writer. The
 worst case is therefore the budget plus one range.
@@ -215,6 +229,13 @@ column that something does read comes back with one query per row, so
 or rendered. The change needs no cache or schema bump: the snapshot format
 (references) is unchanged, and an entry cached with whole rows before an
 upgrade renders exactly as a narrow one.
+
+The reading rollups do not keep their titles in the payload, but they read the
+same wide item table for release dates and authors. That pass projects only
+`id`, `authors`, `release_datetime`, `source`, `media_type` and `media_id`
+instead of loading whole rows; on a synthetic 2,000-title fixture with provider
+JSON the load fell from about a second to about 25 ms, for the same authors and
+release years.
 
 The ranges do not share their walk over the day payloads. On the profiled
 library (3,414 active days) the walks of every bounded range together cost
@@ -446,8 +467,26 @@ The range snapshot contains the Top Content and Top Interests rankings. Content
 uses the same merged activity totals as the charts and applies the range to
 rating dates. Interest totals retain per-type membership for media filters,
 with up to 20 ranked contributors per group referenced through a shared row
-table. Personal tag assignments, renames and removals mark the range aggregates
+table. Studio groups also carry their full canonical title set and best credit
+rank, so the shared client merge can collapse studios with identical
+contributions without trusting the truncated contributor list. Personal tag assignments, renames and removals mark the range aggregates
 without rebuilding day rows.
+
+Average Rating uses the same range population as the score distribution: the
+canonical titles in the activity range, including qualifying titles with no
+tracked duration. A stored zero is a rating; a null score is not. The exact
+distribution retains fractional scores alongside the older integer buckets.
+Top Rated instead uses the date the score was given and remains a separate
+ranking.
+
+The shared interest dimensions also produce rating groups. Each group stores
+the complete score sum in tenths and the number of canonical rated titles,
+before retaining its highest 20 contributors per media type. The client merges
+sums and counts across selected types before ranking, and shows the sample
+size. Time and rating contributors have separate tables. Collection platform
+choices take precedence over a single catalog platform; ambiguous catalog
+platforms are omitted. Snapshot reads refresh artwork for both tables without
+recalculating groups when a dropdown changes.
 
 Signals (`app/signals.py`, `_handle_media_cache_change`) mark the days a media
 row touched; a change with no day marks the aggregate. A `pre_save`/`post_save`
@@ -533,3 +572,39 @@ The [YouTube duration sweep](../integrations/youtube-history.md#watch-time-and-e
 updates per-play watch estimates on the default worker. It dirties the days
 whose estimates changed, so Statistics, goals and top content use the same
 duration even when a filter hides the surrounding evidence.
+
+## Game time allocation
+
+A game entry's time lands on days one way, and every figure reads that one
+allocation: the period total and chart, the per-title ranking, the daily
+activity count, and the genre and decade splits.
+
+- **No recorded progress, both dates set:** the elapsed interval, clipped to
+  each calendar day it covers. Fork rule: only an interval of at most
+  `MAX_INFERRED_SESSION_HOURS` (12) counts; a longer one marks its days as
+  tracked but adds no minutes.
+- **Recorded progress:** the cumulative minutes land whole on the completion
+  date. The record is not a session log, so spreading it across start and end
+  would invent history.
+
+Lifetime totals do not change. A year can differ from earlier builds when an
+entry with recorded progress started in one year and ended in another. Media
+Story diagnostics list any candidate larger than the total it is a share of
+(`reconciliationFailures` per period); the displayed share is never clamped.
+
+## Share and export
+
+The Share or export menu on Statistics offers Share as Text and Share as CSV. Choosing one shows the whole document in a preview, and the preview's buttons copy it, download it (web) or open the system share sheet. The menu produces one Markdown or CSV document
+for the selected range and media filter (`app/statistics_export.py`; web
+`/statistics/export`, native `/api/v1/statistics/export/`). It reads the same
+snapshot the page reads and walks every key it finds, so a statistic added to
+the snapshot later is exported with no change to the export. Only the layout and
+artwork keys in `PRESENTATION_KEYS` are left out, each with a stated reason, and
+identifiers, links and image keys are dropped by name. A multi-year range adds
+one labelled section per calendar year, clipped to the range and marked partial
+when it does not cover the whole year; All Time uses each year with activity.
+
+Intentional limits are written into the document: ranked lists keep the top
+`RANKING_LIMIT` per media type because that is what the snapshot stores, and a
+year or range still being built is marked so the export can be repeated.
+

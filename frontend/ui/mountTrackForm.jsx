@@ -8,6 +8,9 @@ import { renderTimeSteppers } from './trackDatePanels';
 import { initialTrackValues, normalizeTrackForm } from './mediaCardForms';
 import { rootStyle } from './rootStyle.web';
 import { trackPopupIsOpen } from './trackPopupState.web';
+import { shareLink } from './shareLink.web';
+import { createWebRequest } from './webRequest.web';
+import { createWatchTogether } from './watchTogetherApi';
 
 const canvas = document.createElement('canvas');
 canvas.width = canvas.height = 1;
@@ -174,6 +177,7 @@ function TagsTab({ tab, itemTitle, palette, labels, onChange }) {
     open
     embedded
     plain
+    variant="web"
     showClose={false}
     item={{ id: tab.itemId, title: itemTitle }}
     tags={tab.tags}
@@ -239,6 +243,8 @@ function Adapter({ host, props }) {
       .then(minutes => { if (active && minutes) setRuntime(minutes); });
     return () => { active = false; };
   }, [baseModel]);
+  const together = useMemo(() => model.people
+    ? createWatchTogether(createWebRequest({ csrfToken: model.csrfToken })) : null, [Boolean(model.people), model.csrfToken]);
   const initialValues = useMemo(() => initialTrackValues(model), [model]);
   const [values, setValues] = useState(initialValues);
   const [tabs, setTabs] = useState(() => props?.tabs || model.tabs || []);
@@ -306,6 +312,8 @@ function Adapter({ host, props }) {
       csrfmiddlewaretoken: model.csrfToken || '',
       ...extra,
     };
+    // Always sent when the row is shown, so removing the last person is saved too.
+    if (Array.isArray(payload.watched_with)) payload.watched_with = payload.watched_with.map(person => person.id).join(',');
     if (startCleared.current && 'start_date_cleared' in payload) {
       payload.start_date_cleared = '1';
     }
@@ -368,6 +376,7 @@ function Adapter({ host, props }) {
   if (!popupOpen) return null;
 
   return <TrackDialog
+    onShareLink={shareLink}
     open
     maxWidth={model.variant === 'song' ? 400 : 1152}
     showHeader
@@ -384,6 +393,7 @@ function Adapter({ host, props }) {
     tabs={decorated}
     generalPrefix={model.variant === 'song' ? <ServerTabBody host={host} selector="song-details" /> : null}
     onChange={change}
+    onSearchPeople={together?.search}
     onSubmit={next => send(model.action, {}, next)}
     onDelete={next => send(model.deleteAction, {}, next)}
     onRewatch={(action, next) => send(model.repeatIdentity?.rewatchUrl, {}, next)}

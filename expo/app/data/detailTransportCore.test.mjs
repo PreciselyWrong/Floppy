@@ -395,11 +395,13 @@ test('activityLine matches the web subtitle', () => {
 
 test('notes and history rows come from the consumptions', () => {
   const rows = [
-    { consumption_id: 4, status: 3, notes: 'great', end_date: '2026-03-01T00:00:00Z', score: 9 },
+    { consumption_id: 4, status: 3, notes: 'great', end_date: '2026-03-01T00:00:00Z', score: 9, review_visibility: 'public', review_contains_spoilers: true },
     { consumption_id: 3, status: 3, notes: '  ', end_date: '2026-01-01T00:00:00Z' },
   ];
   assert.equal(notesFromConsumptions(rows).length, 1);
   assert.equal(notesFromConsumptions(rows)[0].id, '4');
+  assert.equal(notesFromConsumptions(rows)[0].reviewVisibility, 'public');
+  assert.equal(notesFromConsumptions(rows)[0].reviewContainsSpoilers, true);
   const history = historyFromConsumptions(rows);
   assert.equal(history.length, 2);
   assert.equal(history[0].title, 'Completed');
@@ -505,6 +507,30 @@ test('repeat history preserves instance coordinates, display rating and edit per
   assert.equal(result.entries[0].editable, false);
   assert.equal(result.entries[0].notes, 'A repeat');
   assert.deepEqual(trackingEntriesFromPayload(), { entries: [], count: 0, hasMore: false });
+});
+
+test('tracking entries show volume progress without replacing chapters', () => {
+  const result = trackingEntriesFromPayload({
+    tracking_entries: [{
+      id: 7, media_type: 'manga',
+      identity: { mediaType: 'manga', source: 'mal', mediaId: '1', instanceId: 7 },
+      status: 1, progress: 20, formatted_progress: '20', max_progress: 64,
+      progress_volumes: 4, max_progress_volumes: 10, can_edit: true,
+    }],
+  });
+
+  assert.equal(result.entries[0].progressLabel, '20/64 · Vol. 4/10');
+  assert.equal(result.entries[0].progressVolumes, 4);
+  assert.equal(result.entries[0].maxProgressVolumes, 10);
+});
+
+test('trackingFromState carries a volume count when the server sends one', () => {
+  const tracking = trackingFromState({
+    tracked: true,
+    consumptions: [{ status: 1, progress: 20, progress_volumes: 4 }],
+  });
+
+  assert.equal(tracking.progressVolumes, 4);
 });
 
 test('recorded detail answers carry every tracking field the detail page reads', () => {

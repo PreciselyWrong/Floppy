@@ -58,6 +58,13 @@ class StatisticsViewTests(TestCase):
         self.user = get_user_model().objects.create_user(**self.credentials)
         self.client.login(**self.credentials)
 
+    def _interest_mode(self, response, mode):
+        """An interest mode the page leaves to the detail endpoint."""
+        url = response.context["statistics_react_props"]["summary"]["detailUrl"]
+        detail = self.client.get(f"{url}&section=interests&mode={mode}&rating=0")
+        self.assertEqual(detail.status_code, 200)
+        return detail.json()
+
     def _create_movie_play(self, media_id, title, played_on, runtime_minutes):
         played_at = timezone.make_aware(
             datetime.combine(played_on, datetime.min.time()),
@@ -235,12 +242,15 @@ class StatisticsViewTests(TestCase):
         self.assertIn("all", props["summary"])
         self.assertIn("highlights", props["summary"])
         self.assertIn("insights", props["summary"])
-        for name in ("overview", "heatmap", "hours"):
-            group = props["charts"][name]
-            self.assertEqual(group["group"], name)
-            self.assertIn("all", group)
-            self.assertIn("types", group)
+        activity = props["summary"]["activity"]
+        for name in ("rhythm", "heatmap", "hoursByMonth", "hoursByWeekday"):
+            self.assertIn(name, activity["all"])
+        self.assertIn("hoursByTimeOfDay", activity["all"])
+        self.assertIn("types", activity)
+        self.assertIn("dailyHours", activity)
+        self.assertEqual(activity["selected"], {"trend": "month", "view": "heatmap"})
 
+    @override_settings(TEST_RUN_HISTORY_REFRESH=True)
     def test_statistics_react_props_include_play_highlights(self):
         """Highlights and summary values are built from tracked play data."""
         played_on = timezone.localdate() - timedelta(days=2)
@@ -296,7 +306,7 @@ class StatisticsViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         model = response.json()["model"]
         self.assertIn("all", model["summary"])
-        self.assertIn("overview", model["charts"])
+        self.assertIn("activity", model["summary"])
         self.assertIn("comparison", model["sections"])
         self.assertEqual(
             model["summary"]["rankings"]["content"]["movie"][0]["title"],
@@ -323,22 +333,21 @@ class StatisticsViewTests(TestCase):
         self.assertIn("status_pie_chart_data", response.context)
         self.assertIn("daily_hours_by_media_type", response.context)
 
-    def test_activity_heatmap_month_labels_share_the_week_grid(self):
-        """Month labels must sit on the same grid tracks as the week columns."""
-        response = self.client.get(
-            reverse("statistics") + "?start-date=2026-07-01&end-date=2026-10-01",
-        )
+    def test_activity_card_choices_are_saved(self):
+        """Each activity card remembers its own dropdown."""
+        url = reverse("update_statistics_preferences")
+        self.client.post(url, {"statistics_activity_trend": "time"})
+        self.client.post(url, {"statistics_activity_view": "rhythm"})
+        self.client.post(url, {"statistics_activity_view": "nonsense"})
 
-        self.assertEqual(response.status_code, 200)
-        weeks = len(response.context["activity_data"]["calendar_weeks"])
-        self.assertGreater(weeks, 0)
-        html = response.content.decode()
-        tracks = f"grid-template-columns: repeat({weeks}, minmax(1rem, 20px))"
-        self.assertEqual(html.count(tracks), 2)  # months row + weeks grid
-        months_row = html.split(tracks)[1]
-        spans = [int(n) for n in re.findall(r"grid-column: span (\d+)", months_row)]
-        self.assertTrue(spans)
-        self.assertLessEqual(sum(spans), weeks)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.statistics_activity_trend, "time")
+        self.assertEqual(self.user.statistics_activity_view, "rhythm")
+        props = self.client.get(reverse("statistics")).context["statistics_react_props"]
+        self.assertEqual(
+            props["summary"]["activity"]["selected"],
+            {"trend": "time", "view": "rhythm"},
+        )
 
     @patch("app.statistics_views.tvdb.enabled", return_value=True)
     def test_statistics_view_shows_anime_genre_preference_when_supported(
@@ -428,8 +437,9 @@ class StatisticsViewTests(TestCase):
         self.assertContains(response, album_url)
         rankings = response.context["statistics_react_props"]["summary"]["rankings"]
         self.assertEqual(rankings["content"]["music"][0]["href"], album_url)
-        album_row = rankings["interests"]["albums"]["music"][0]["rows"][0]
-        self.assertEqual(rankings["contributorRows"][album_row]["href"], album_url)
+        albums = self._interest_mode(response, "albums")
+        album_row = albums["groups"]["music"][0]["rows"][0]
+        self.assertEqual(albums["contributorRows"][album_row]["href"], album_url)
 
     def test_rankings_use_activity_and_rating_from_the_selected_range(self):
         today = timezone.localdate()
@@ -458,7 +468,8 @@ class StatisticsViewTests(TestCase):
         self.assertEqual([row["title"] for row in rankings["rated"]["movie"]], ["Short Visit"])
         drama = rankings["interests"]["genres"]["movie"][0]
         self.assertEqual((drama["title"], drama["minutes"], drama["count"]), ("Drama", 145, 2))
-        self.assertEqual([row["title"] for row in rankings["interests"]["tags"]["movie"]], ["Favorites"])
+        tags = self._interest_mode(response, "tags")["groups"]
+        self.assertEqual([row["title"] for row in tags["movie"]], ["Favorites"])
         self.assertEqual(
             [rankings["contributorRows"][key]["href"] for key in drama["rows"]],
             [media_url(long.item), media_url(fast.item)],
@@ -1306,9 +1317,7 @@ class StatisticsViewTests(TestCase):
         self.assertEqual(top_authors[1]["name"], "Guest Author")
         self.assertEqual(top_authors[1]["units"], second_book.progress)
         self.assertEqual(top_authors[1]["titles"], 1)
-        ranked = response.context["statistics_react_props"]["summary"]["rankings"][
-            "interests"
-        ]["authors"]["book"]
+        ranked = self._interest_mode(response, "authors")["groups"]["book"]
         profiles = {row["title"]: row["person"]["href"] for row in ranked}
         self.assertEqual(
             profiles["Primary Author"],
@@ -1456,9 +1465,7 @@ class StatisticsViewTests(TestCase):
         self.assertEqual(len(top_authors), 1)
         self.assertEqual(top_authors[0]["name"], "Year Author")
         self.assertEqual(top_authors[0]["titles"], 1)
-        ranked = response.context["statistics_react_props"]["summary"]["rankings"][
-            "interests"
-        ]["authors"]["book"]
+        ranked = self._interest_mode(response, "authors")["groups"]["book"]
         self.assertEqual([row["title"] for row in ranked], ["Year Author"])
         self.assertEqual(ranked[0]["person"]["personId"], "OL5A")
 

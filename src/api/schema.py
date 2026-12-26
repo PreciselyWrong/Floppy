@@ -128,6 +128,11 @@ METADATA_SELECTION_SCHEMA = {
         "metadata_field_url_template": {
             "type": "string", "description": "Private edit URL. Replace {field} with the field name.",
         },
+        "editor": {
+            "type": "object",
+            "description": "Editable custom-metadata specs and current values for PATCH on the item metadata route.",
+            "additionalProperties": True,
+        },
     },
 }
 
@@ -461,6 +466,7 @@ MEDIA_LIST_FILTER_PARAMS = [
             "end_date",
             "last_watched",
             "next_episode_air_date",
+            "activity_or_release",
             "time_left",
             "added",
             "updated",
@@ -511,6 +517,20 @@ MEDIA_LIST_ROOT_PARAMS = [
     ),
     *MEDIA_LIST_FILTER_PARAMS,
 ]
+
+MEDIA_LIST_INCLUDE_PARAM = OpenApiParameter(
+    name="include",
+    type=str,
+    location=OpenApiParameter.QUERY,
+    description=(
+        "Optional comma-separated extra item fields. `backdrop` adds "
+        "`results[].item.backdrop`: a 16:9 artwork URL, or null when no usable "
+        "backdrop is cached yet. Omitted means not requested. A null does not "
+        "always mean the artwork does not exist: a background warm may fill it "
+        "for a later request, so clients should use their own fallback and "
+        "avoid polling every null. Applies to the full representation."
+    ),
+)
 
 HISTORY_LIST_PARAMS = [
     OpenApiParameter(
@@ -709,6 +729,22 @@ class ListenBrainzAuthenticationScheme(OpenApiAuthenticationExtension):
             "in": "header",
             "name": "Authorization",
             "description": "ListenBrainz token in the form `Token <token>`.",
+        }
+
+
+class PlaybackSurfaceAuthenticationScheme(OpenApiAuthenticationExtension):
+    """Describe the revocable, device-only playback surface credential."""
+
+    target_class = "api.fork_views_playback_surface.SurfaceDeviceAuthentication"
+    name = "playbackSurface"
+
+    def get_security_definition(self, _auto_schema):
+        """Return the authorization header used by registered devices."""
+        return {
+            "type": "apiKey",
+            "in": "header",
+            "name": "Authorization",
+            "description": "Device credential in the form `PlaybackSurface <credential>`.",
         }
 
 

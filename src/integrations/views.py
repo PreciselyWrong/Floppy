@@ -22,6 +22,7 @@ from django.http import (
     JsonResponse,
     StreamingHttpResponse,
 )
+from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -45,8 +46,11 @@ from integrations import (
     gpodder_api,
     koito_api,
     lastfm_api,
+    netflix_labels,
+    netflix_triage,
     pending_auth,
     pocketcasts_api,
+    portable_export,
     psn_api,
     seerr_api,
     tasks,
@@ -1068,6 +1072,8 @@ def plex_callback(request):
         defaults["server_name"] = sections[0].get("server_name")
         defaults["machine_identifier"] = sections[0].get("machine_identifier")
 
+    previous = PlexAccount.objects.filter(user=request.user).first()
+
     def _connect_plex():
         return PlexAccount.objects.update_or_create(
             user=request.user,
@@ -1075,6 +1081,8 @@ def plex_callback(request):
         )
 
     plex_account, _ = _run_with_lock_retry("connect Plex", _connect_plex)
+    if previous:
+        plex_account.follow_server_addresses(previous.sections)
     _ensure_plex_library_index_schedule(request.user, plex_account)
     tasks.refresh_plex_library_index.delay(request.user.id)
 
@@ -1798,6 +1806,65 @@ def _is_trakt_export_payload(name, path):
 
 
 @require_POST
+def import_letterboxd(request):
+    """View for importing a Letterboxd data export: the .zip or its loose .csv files.
+
+    Loose .csv uploads are repackaged into a staged zip so the Celery task
+    always receives a single path.
+    """
+    uploads = request.FILES.getlist("letterboxd_export")
+    if not uploads:
+        messages.error(request, "A Letterboxd export file is required.")
+        return _integration_redirect(request)
+
+    staged_files = _stage_uploads_or_message(request, uploads, "Letterboxd export")
+    if staged_files is None:
+        return _integration_redirect(request)
+
+    mode = request.POST["mode"]
+    if mode not in helpers.LETTERBOXD_IMPORT_MODES:
+        for path in staged_files:
+            discard_staged_upload(path)
+        messages.error(request, helpers.LETTERBOXD_IMPORT_UNSUPPORTED_MODE_MESSAGE)
+        return _integration_redirect(request, connected_slug="letterboxd")
+
+    if len(staged_files) == 1 and staged_payload_is_zip(staged_files[0]):
+        archive_path = staged_files[0]
+    else:
+        payloads = [
+            (upload.name, path)
+            for upload, path in zip(uploads, staged_files, strict=True)
+        ]
+        try:
+            archive_path = str(build_staged_zip(payloads))
+        except OSError:
+            logger.exception("Could not build staged Letterboxd export archive")
+            messages.error(
+                request,
+                "The Letterboxd export could not be prepared. Check available disk space and try again.",
+            )
+            return _integration_redirect(request)
+        finally:
+            for path in staged_files:
+                discard_staged_upload(path)
+
+    if _queue_staged_task_or_message(
+        request,
+        tasks.import_letterboxd,
+        user_id=request.user.id,
+        file=archive_path,
+        mode=mode,
+        staged_paths=(archive_path,),
+    ) is False:
+        return _integration_redirect(request, connected_slug="letterboxd")
+    messages.info(
+        request,
+        "The task to import your Letterboxd data export has been queued.",
+    )
+    return _integration_redirect(request, connected_slug="letterboxd")
+
+
+@require_POST
 def import_hltb(request):
     """View for importing game date from HowLongToBeat."""
     file = request.FILES.get("hltb_csv")
@@ -1825,6 +1892,156 @@ def import_hltb(request):
         "The task to import media from HowLongToBeat CSV file has been queued.",
     )
     return _integration_redirect(request, connected_slug="hltb")
+
+
+@require_POST
+def import_netflix(request):
+    """View for importing a Netflix viewing-history CSV."""
+    file = request.FILES.get("netflix_csv")
+
+    if not file:
+        messages.error(request, "A Netflix viewing history CSV file is required.")
+        return _integration_redirect(request)
+
+    staged_file = _stage_upload_or_message(request, file, "Netflix CSV")
+    if staged_file is None:
+        return _integration_redirect(request)
+
+    mode = request.POST["mode"]
+    if _queue_staged_task_or_message(
+        request,
+        tasks.import_netflix,
+        user_id=request.user.id,
+        file=staged_file,
+        mode=mode,
+        staged_paths=(staged_file,),
+    ) is False:
+        return _integration_redirect(request, connected_slug="netflix")
+    messages.info(
+        request,
+        "The task to import your Netflix viewing history has been queued.",
+    )
+    return _integration_redirect(request, connected_slug="netflix")
+
+
+def netflix_pending(request):
+    """Show the review of Netflix plays the importer could not settle.
+
+    The page is one React component; it reads and writes through the
+    ``netflix_triage_*`` endpoints below.
+    """
+    review_props = {
+        "csrf": get_token(request),
+        "urls": {
+            name: reverse(f"netflix_triage_{name}")
+            for name in (
+                "groups", "preview", "apply", "dismiss",
+                "restore", "search", "rematch", "history",
+            )
+        },
+        "labels": netflix_labels.review_labels(),
+    }
+    return render(
+        request, "integrations/netflix_pending.html", {"review_props": review_props},
+    )
+
+
+def _netflix_json_body(request):
+    try:
+        body = json.loads(request.body or b"{}")
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+@require_GET
+def netflix_triage_history(request):
+    """List the latest reviewed plays."""
+    return JsonResponse(netflix_triage.history(request.user))
+
+
+@require_GET
+def netflix_triage_search(request):
+    """Search movies and shows for the title a person is looking for."""
+    query = (request.GET.get("q") or "").strip()
+    media_type = request.GET.get("type")
+    if not query or media_type not in (MediaTypes.MOVIE.value, MediaTypes.TV.value):
+        return JsonResponse({"results": []})
+    return JsonResponse(netflix_triage.search(request.user, query, media_type))
+
+
+@require_POST
+def netflix_triage_rematch(request):
+    """Queue auto-matching over every pending row, for the review component."""
+    tasks.retry_netflix_pending.delay(user_id=request.user.id)
+    return JsonResponse({"queued": True})
+
+
+@require_GET
+def netflix_triage_groups(request):
+    """Return the parked-row groups, or one group's rows with ``?group=``."""
+    group_id = request.GET.get("group")
+    if group_id:
+        found = netflix_triage.find_group(request.user, group_id)
+        if found is None:
+            return JsonResponse({"group": None, "rows": []})
+        summary, rows = found
+        return JsonResponse(
+            {
+                "group": summary,
+                "rows": [netflix_triage.row_payload(row) for row in rows],
+            },
+        )
+    return JsonResponse(
+        netflix_triage.overview(request.user),
+    )
+
+
+@require_POST
+def netflix_triage_preview(request):
+    """Say how many of a group's rows one show would match, and where."""
+    body = _netflix_json_body(request)
+    result = netflix_triage.preview_group(request.user, body)
+    if result is None:
+        return JsonResponse({"error": "Unknown group or show."}, status=400)
+    return JsonResponse(result)
+
+
+@require_POST
+def netflix_triage_apply(request):
+    """Record a slice of reviewed rows."""
+    items = _netflix_json_body(request).get("items")
+    return JsonResponse(
+        netflix_triage.apply_items(
+            request.user, items if isinstance(items, list) else [],
+        ),
+    )
+
+
+@require_POST
+def netflix_triage_dismiss(request):
+    """Dismiss several rows at once."""
+    row_ids = _netflix_json_body(request).get("row_ids")
+    return JsonResponse(
+        {
+            "dismissed": netflix_triage.dismiss(
+                request.user, row_ids if isinstance(row_ids, list) else [],
+            ),
+        },
+    )
+
+
+@require_POST
+def netflix_triage_restore(request):
+    """Undo a dismissal."""
+    row_ids = _netflix_json_body(request).get("row_ids")
+    return JsonResponse(
+        {
+            "restored": netflix_triage.restore(
+                request.user, row_ids if isinstance(row_ids, list) else [],
+            ),
+        },
+    )
 
 
 @require_POST
@@ -3924,7 +4141,7 @@ def pocketcasts_connect(request):
             ) is not False:
                 messages.success(
                     request,
-                    "Connected to Pocket Casts successfully. Initial import queued. Recurring imports will run every 2 hours.",
+                    "Connected to Pocket Casts successfully. Initial import queued. Listening is checked every 15 minutes.",
                 )
         else:
             messages.success(request, "Connected to Pocket Casts successfully.")
@@ -4393,7 +4610,7 @@ def import_pocketcasts(request):
         if queued is not False:
             messages.info(
                 request,
-                "The task to import media from Pocket Casts has been queued. Recurring imports will run every 2 hours.",
+                "The task to import media from Pocket Casts has been queued. Listening is checked every 15 minutes.",
             )
 
         # Set up 2-hour recurring schedule
@@ -4793,6 +5010,23 @@ def export_csv(request):
         headers={"Content-Disposition": f'attachment; filename="floppy_{now}.csv"'},
     )
     logger.info("User %s started CSV export", request.user.username)
+    return response
+
+
+@require_GET
+def export_portable(request):
+    """Download a read-only ZIP of concept-specific, human-readable CSVs."""
+    now = timezone.localtime()
+    response = StreamingHttpResponse(
+        streaming_content=portable_export.export_archive(request.user),
+        content_type="application/zip",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="floppy_portable_{now:%Y-%m-%d_%H%M%S}.zip"'
+            ),
+        },
+    )
+    logger.info("User %s started portable export", request.user.username)
     return response
 
 

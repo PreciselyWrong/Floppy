@@ -2,14 +2,14 @@ import json
 import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from celery import states
 from celery.signals import before_task_publish, task_failure, task_success
 from django.apps import apps
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
-from django.db import connection, transaction
+from django.db import connection, models, transaction
 from django.db.models.signals import (
     m2m_changed,
     post_delete,
@@ -23,7 +23,7 @@ from django.utils import timezone
 from django_celery_results.models import TaskResult
 
 from app import credits as credit_helpers
-from app import history_cache, statistics_cache
+from app import history_cache, live_updates, statistics_cache, statistics_title_facts
 from app.discover import tab_cache as discover_tab_cache
 from app.history_cache_utils import HISTORY_LOGGING_STYLES
 from app.history_entry_builders import flat_anime_episode_watches
@@ -56,6 +56,7 @@ from app.models import (
     MoviePlay,
     Music,
     Podcast,
+    PodcastListenSession,
     PodcastPlay,
     PodcastShowTracker,
     Season,
@@ -69,12 +70,13 @@ from app.models import (
 )
 from app.models.video import DeletedYouTubePlay
 from app.services import podcast_plays, youtube_game_watch
+from app.services.episode_scores import episode_scores_changed
 from lists.models import CustomList, CustomListItem
 
 logger = logging.getLogger(__name__)
 
 _VIDEO_WATCH_SUMMARY_FIELDS = {"progress", "status", "length_seconds", "channel", "item_id"}
-_VIDEO_TAG_SUMMARY_FIELDS = {"status", "game_title", "release_year", "game_id", "runtime_seconds"}
+_VIDEO_TAG_SUMMARY_FIELDS = {"status", "game_title", "release_year", "game_id", "game_signals", "runtime_seconds"}
 
 
 @receiver([post_save, post_delete], sender=Video)
@@ -144,6 +146,7 @@ GENRE_BACKFILL_SOURCES = ("tmdb", "tvdb", "mal", "simkl", "igdb", "bgg")
 # Celery name so a new importer does not need a second registration here.
 TRACKED_TASK_NAMES = frozenset(
     {
+        "Retry Netflix auto-matching",
         "integrations.tasks.import_goodreads",
         "Sync Plex Watchlist",
         "Sync Plex Watched Marks",
@@ -586,6 +589,95 @@ def sync_smart_lists_on_collection_change(sender, instance, **kwargs):
         items_to_sync.extend(related_show_items)
 
     _sync_owner_smart_lists_for_items(owner, items_to_sync)
+
+
+@receiver([post_save, post_delete], sender=TV)
+@receiver([post_save, post_delete], sender=Season)
+@receiver([post_save, post_delete], sender=Anime)
+@receiver([post_save, post_delete], sender=Movie)
+@receiver([post_save, post_delete], sender=Manga)
+@receiver([post_save, post_delete], sender=Book)
+@receiver([post_save, post_delete], sender=Comic)
+@receiver([post_save, post_delete], sender=ComicIssue)
+@receiver([post_save, post_delete], sender=Game)
+@receiver([post_save, post_delete], sender=BoardGame)
+@receiver([post_save, post_delete], sender=Music)
+@receiver([post_save, post_delete], sender=Podcast)
+@receiver([post_save, post_delete], sender=Episode)
+@receiver([post_save, post_delete], sender=ArtistTracker)
+@receiver([post_save, post_delete], sender=AlbumTracker)
+@receiver([post_save, post_delete], sender=PodcastShowTracker)
+def move_live_stamp_on_tracking_change(sender, instance, **kwargs):
+    """Tell open pages that this user's tracking changed (app.live_updates).
+
+    Bulk writers that suppress side effects mark Statistics instead, which
+    moves the same stamp.
+    """
+    if kwargs.get("raw") or media_change_side_effects_suppressed():
+        return
+    is_episode = sender is Episode
+    user_id = (
+        instance.related_season.user_id if is_episode else instance.user_id
+    )
+    if is_episode and kwargs["signal"] is post_delete:
+        live_updates.note_removed_episode(user_id, instance.item_id)
+    live_updates.note_change(user_id)
+
+
+@receiver(episode_scores_changed)
+def move_live_stamp_on_episode_rating(sender, user_id, **kwargs):
+    """Episode ratings are written with update(), which sends no save signal."""
+    live_updates.note_change(user_id)
+
+
+@receiver([post_save, post_delete], sender=TV)
+@receiver([post_save, post_delete], sender=Season)
+@receiver([post_save, post_delete], sender=Anime)
+@receiver([post_save, post_delete], sender=Movie)
+@receiver([post_save, post_delete], sender=Manga)
+@receiver([post_save, post_delete], sender=Book)
+@receiver([post_save, post_delete], sender=Comic)
+@receiver([post_save, post_delete], sender=ComicIssue)
+@receiver([post_save, post_delete], sender=Game)
+@receiver([post_save, post_delete], sender=BoardGame)
+@receiver([post_save, post_delete], sender=Music)
+@receiver([post_save, post_delete], sender=Podcast)
+@receiver([post_save, post_delete], sender=Episode)
+@receiver([post_save, post_delete], sender=ArtistTracker)
+@receiver([post_save, post_delete], sender=AlbumTracker)
+@receiver([post_save, post_delete], sender=PodcastShowTracker)
+def queue_local_archive_on_tracking_change(sender, instance, **kwargs):
+    """Queue a deduplicated archive reconcile after a tracking write commits."""
+    if kwargs.get("raw"):
+        return
+    from app import local_archive
+
+    if not local_archive.is_enabled():
+        return
+    from django.db import transaction
+
+    transaction.on_commit(local_archive.request_reconcile)
+
+
+@receiver(post_save, sender=Item)
+def queue_local_archive_on_item_artwork_change(
+    sender,
+    instance,
+    update_fields=None,
+    **kwargs,
+):
+    """Queue archive work when refreshed metadata changes an item's artwork."""
+    if kwargs.get("raw"):
+        return
+    from app import local_archive
+
+    if not local_archive.is_enabled():
+        return
+    if update_fields is not None and "image" not in update_fields:
+        return
+    from django.db import transaction
+
+    transaction.on_commit(local_archive.request_reconcile)
 
 
 @receiver([post_save, post_delete], sender=CollectionEntry)
@@ -1346,11 +1438,21 @@ def capture_statistics_previous_dates(sender, instance, **kwargs):
         or media_change_side_effects_suppressed()
     ):
         return
-    previous = (
+    fields = ["start_date", "end_date"]
+    if sender in (Manga, Book, Comic):
+        fields += ["progress", "reading_time"]
+    elif sender is Anime:
+        fields += ["progress"]
+    previous_row = (
         sender.objects.filter(pk=instance.pk)
-        .values_list("start_date", "end_date")
+        .values_list(*fields)
         .first()
     )
+    previous = previous_row[:2] if previous_row else None
+    if previous_row and sender in (Manga, Book, Comic, Anime):
+        instance._statistics_previous_progress = previous_row[2]
+        if sender in (Manga, Book, Comic):
+            instance._statistics_previous_reading_time = previous_row[3]
     instance._statistics_previous_dates = previous
     # History places podcasts and music by end date alone, so a start date
     # does not make a row "dated": a progress save on an unfinished podcast
@@ -1390,6 +1492,83 @@ def mark_statistics_previous_dates(sender, instance, **kwargs):
         statistics_cache.invalidate_statistics_days(
             instance.user_id, old_days, reason="media_date_moved"
         )
+
+
+def _statistics_progress_history_days(instance):
+    """Day keys whose cached progress-change streak attribution this save moved."""
+    previous_progress = instance.__dict__.pop(
+        "_statistics_previous_progress", None
+    )
+    previous_reading_time = instance.__dict__.pop(
+        "_statistics_previous_reading_time", None
+    )
+    if previous_progress is None and previous_reading_time is None:
+        return []
+    progress = getattr(instance, "progress", None)
+    reading_time = getattr(instance, "reading_time", 0)
+    changed = progress != previous_progress or (
+        previous_reading_time is not None
+        and reading_time != previous_reading_time
+    )
+    if not changed:
+        return []
+    day_key = history_cache.history_day_key(timezone.now())
+    return [day_key] if day_key else []
+
+
+def _captured_history_day_keys(instance):
+    return list(instance.__dict__.pop("_statistics_history_day_keys", []) or [])
+
+
+@receiver(pre_delete, sender=Manga)
+@receiver(pre_delete, sender=Book)
+@receiver(pre_delete, sender=Comic)
+@receiver(pre_delete, sender=Anime)
+def capture_statistics_history_days(sender, instance, **kwargs):
+    """Remember the change-log days a deleted row contributed to streaks."""
+    if kwargs.get("raw"):
+        return
+    historical = apps.get_model("app", f"Historical{sender.__name__}")
+    keys = {
+        history_cache.history_day_key(value)
+        for value in historical.objects.filter(id=instance.pk).values_list(
+            "history_date", flat=True
+        )
+        if value
+    }
+    keys.discard(None)
+    if sender is Book:
+        listening_keys = {
+            history_cache.history_day_key(value)
+            for value in BookListeningSession.objects.filter(
+                book_id=instance.pk
+            ).values_list("started_at", flat=True)
+            if value
+        }
+        keys.update(key for key in listening_keys if key)
+    instance._statistics_history_day_keys = sorted(keys)
+
+
+@receiver(pre_delete, sender=Music)
+def capture_music_history_days(sender, instance, **kwargs):
+    """Remember the end days of a deleted music entry's historical plays."""
+    if kwargs.get("raw"):
+        return
+    HistoricalMusic = apps.get_model("app", "HistoricalMusic")
+    user_id = instance.user_id
+    keys = {
+        history_cache.history_day_key(value)
+        for value in HistoricalMusic.objects.filter(
+            id=instance.pk,
+        )
+        .filter(
+            models.Q(history_user_id=user_id) | models.Q(history_user__isnull=True)
+        )
+        .values_list("end_date", flat=True)
+        if value
+    }
+    keys.discard(None)
+    instance._statistics_history_day_keys = sorted(keys)
 
 
 def _history_dates_may_have_moved(instance, signal_kwargs) -> bool:
@@ -1516,14 +1695,24 @@ def refresh_history_cache_on_music_change(sender, instance, **kwargs):
     user_id = getattr(instance, "user_id", None)
     day_key = history_cache.history_day_key(getattr(instance, "end_date", None))
     history_dates_may_have_moved = _history_dates_may_have_moved(instance, kwargs)
+    history_day_keys = sorted(
+        {
+            key
+            for key in [
+                *([day_key] if day_key else []),
+                *_captured_history_day_keys(instance),
+            ]
+            if key
+        }
+    )
 
     def _refresh_after_commit():
         _handle_media_cache_change(
             user_id,
             MediaTypes.MUSIC.value,
             reason="music_change",
-            history_specs=_history_specs([day_key] if day_key else []),
-            statistics_day_values=[day_key] if day_key else [],
+            history_specs=_history_specs(history_day_keys),
+            statistics_day_values=history_day_keys,
             history_dates_may_have_moved=history_dates_may_have_moved,
         )
 
@@ -1651,6 +1840,42 @@ def refresh_history_cache_on_podcast_play_change(sender, instance, **kwargs):
         reason="podcast_play_change",
         history_specs=_history_specs(ordered),
         statistics_day_values=ordered,
+    )
+
+
+@receiver([post_save, post_delete], sender=PodcastListenSession)
+def refresh_history_cache_on_podcast_sitting_change(sender, instance, **kwargs):
+    """Refresh the day a podcast sitting lands on, and the play's own day.
+
+    A sitting that grows past midnight leaves its old day, so the day before is
+    refreshed with it. The play's day changes because its row is replaced by
+    its sittings.
+    """
+    if kwargs.get("raw"):
+        return
+    try:
+        play = instance.play
+        user_id = play.podcast.user_id
+    except (PodcastPlay.DoesNotExist, Podcast.DoesNotExist):
+        return
+    day_keys = {
+        history_cache.history_day_key(value)
+        for value in (
+            instance.ended_at,
+            instance.started_at - timedelta(days=1),
+            play.end_date,
+        )
+        if value
+    }
+    day_keys.discard(None)
+    ordered = sorted(day_keys)
+    _handle_media_cache_change(
+        user_id,
+        MediaTypes.PODCAST.value,
+        reason="podcast_sitting_change",
+        history_specs=_history_specs(ordered),
+        statistics_day_values=ordered,
+        force_history_days=True,
     )
 
 
@@ -1829,10 +2054,14 @@ def refresh_statistics_cache_on_anime_change(sender, instance, **kwargs):
         return
     user_id = getattr(instance, "user_id", None)
     day_keys = _collect_reading_statistics_day_keys(instance)
+    progress_days = _statistics_progress_history_days(instance)
+    captured_days = _captured_history_day_keys(instance)
     history_dates_may_have_moved = _history_dates_may_have_moved(instance, kwargs)
     if kwargs.get("signal") is post_delete:
         # History splits the entry into episodes dated by its change log, which
-        # the delete removes, so the days they were on are no longer known.
+        # the delete removes, so the days they were on are no longer known to
+        # History (which falls back to a broad rebuild). Statistics still gets
+        # the captured days below.
         history_day_keys = []
         history_dates_may_have_moved = True
     else:
@@ -1844,12 +2073,13 @@ def refresh_statistics_cache_on_anime_change(sender, instance, **kwargs):
             [],
         ):
             history_day_keys.add(history_cache.history_day_key(watched_at))
+        history_day_keys.update(captured_days)
     _handle_media_cache_change(
         user_id,
         MediaTypes.ANIME.value,
         reason="anime_change",
         history_specs=_history_specs(history_day_keys),
-        statistics_day_values=day_keys,
+        statistics_day_values={*day_keys, *progress_days, *captured_days},
         history_dates_may_have_moved=history_dates_may_have_moved,
     )
 
@@ -1892,12 +2122,16 @@ def refresh_statistics_cache_on_manga_change(sender, instance, **kwargs):
     user_id = getattr(instance, "user_id", None)
     day_keys = _collect_reading_statistics_day_keys(instance)
     history_day_keys = _collect_reading_history_day_keys(instance)
+    progress_days = _statistics_progress_history_days(instance)
+    captured_days = _captured_history_day_keys(instance)
+    word_days = {*day_keys, *progress_days, *captured_days}
+    history_day_keys = [*history_day_keys, *captured_days]
     _handle_media_cache_change(
         user_id,
         MediaTypes.MANGA.value,
         reason="manga_change",
         history_specs=_history_specs(history_day_keys),
-        statistics_day_values=day_keys,
+        statistics_day_values=word_days,
         history_dates_may_have_moved=_history_dates_may_have_moved(instance, kwargs),
     )
 
@@ -1914,17 +2148,20 @@ def refresh_statistics_cache_on_book_change(sender, instance, **kwargs):
     user_id = getattr(instance, "user_id", None)
     day_keys = _collect_reading_statistics_day_keys(instance)
     history_day_keys = _collect_reading_history_day_keys(instance)
+    progress_days = _statistics_progress_history_days(instance)
+    captured_days = _captured_history_day_keys(instance)
     # A progress save is dated now in the change log, which History reads for
     # page-based books, so today's day is rebuilt too.
     today_key = history_cache.history_day_key(timezone.now())
     if today_key and today_key not in history_day_keys:
         history_day_keys = [*history_day_keys, today_key]
+    history_day_keys = [*history_day_keys, *captured_days]
     _handle_media_cache_change(
         user_id,
         MediaTypes.BOOK.value,
         reason="book_change",
         history_specs=_history_specs(history_day_keys),
-        statistics_day_values=day_keys,
+        statistics_day_values={*day_keys, *progress_days, *captured_days},
         history_dates_may_have_moved=_history_dates_may_have_moved(instance, kwargs),
     )
 
@@ -1941,12 +2178,15 @@ def refresh_statistics_cache_on_comic_change(sender, instance, **kwargs):
     user_id = getattr(instance, "user_id", None)
     day_keys = _collect_reading_statistics_day_keys(instance)
     history_day_keys = _collect_reading_history_day_keys(instance)
+    progress_days = _statistics_progress_history_days(instance)
+    captured_days = _captured_history_day_keys(instance)
+    history_day_keys = [*history_day_keys, *captured_days]
     _handle_media_cache_change(
         user_id,
         MediaTypes.COMIC.value,
         reason="comic_change",
         history_specs=_history_specs(history_day_keys),
-        statistics_day_values=day_keys,
+        statistics_day_values={*day_keys, *progress_days, *captured_days},
         history_dates_may_have_moved=_history_dates_may_have_moved(instance, kwargs),
     )
 
@@ -2198,3 +2438,41 @@ def schedule_runtime_backfill_on_item_save(
             ),
             robust=True,
         )
+
+
+# Statistics keeps facts about each title between rebuilds
+# (statistics_title_facts). Saving or deleting what a fact comes from drops it.
+@receiver([post_save, post_delete], sender=Item)
+@receiver([post_save, post_delete], sender=ItemStudioCredit)
+def forget_shared_title_facts(sender, instance, **kwargs):
+    """Drop shared facts when metadata or studios change."""
+    statistics_title_facts.forget([instance.pk if sender is Item else instance.item_id])
+
+
+@receiver([post_save, post_delete], sender=ItemTag)
+def forget_tagged_title_facts(sender, instance, **kwargs):
+    """Drop the tags kept for the tag's owner."""
+    owners = Tag.objects.filter(pk=instance.tag_id).values_list("user_id", flat=True)
+    statistics_title_facts.forget([instance.item_id], owners)
+
+
+@receiver([post_save, post_delete], sender=VideoGameLink)
+@receiver([post_save, post_delete], sender=VideoGameTag)
+def forget_video_game_facts(sender, instance, **kwargs):
+    """Drop kept video games when a link or a YouTube tag changes."""
+    statistics_title_facts.forget_games()
+
+
+@receiver([post_save, post_delete], sender=Item)
+def forget_games_for_a_changed_game(sender, instance, **kwargs):
+    """Drop kept video games when a game they may name changes."""
+    if instance.media_type == MediaTypes.GAME.value:
+        statistics_title_facts.forget_games()
+
+
+@receiver(post_save, sender=Tag)
+def forget_renamed_tag_facts(sender, instance, created, **kwargs):
+    """Drop the tags kept for every title carrying a renamed tag."""
+    if not created:
+        item_ids = ItemTag.objects.filter(tag_id=instance.pk).values_list("item_id", flat=True)
+        statistics_title_facts.forget(item_ids, [instance.user_id])

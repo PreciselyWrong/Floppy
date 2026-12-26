@@ -3,26 +3,17 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import { SettingsCard } from '../settings/SettingsCard';
 import { Badge } from './Badge';
 import { Button } from './Button';
-import { CollectionExpandRow, CollectionGroup, CollectionRow } from './CollectionCopies';
+import { ExpandableRow, RowGroup, GroupedRow } from './GroupedRows';
+import { groupedVariant } from './groupedVariant';
+import { themePalette } from './themePalette';
 
-const FALLBACK_PALETTE = {
-  background: '#18181b',
-  surface: '#27272a',
-  surfaceStrong: '#3f3f46',
-  surfaceMuted: '#52525b',
-  border: '#3f3f46',
-  text: '#fafafa',
-  textSecondary: '#d4d4d8',
-  textMuted: '#a1a1aa',
-  accent: '#6366f1',
-  accentStrong: '#4f46e5',
-  success: '#10b981',
-  warning: '#f59e0b',
-  danger: '#ef4444',
-  overlay: 'rgba(0, 0, 0, 0.6)',
+const FALLBACK_PALETTE = themePalette([
+  'background', 'surface', 'surfaceStrong', 'surfaceMuted', 'border', 'text', 'textSecondary', 'textMuted',
+  'accent', 'accentStrong', 'success', 'warning', 'danger', 'overlay',
+], {
   radius: 10,
   focusStyle: {},
-};
+});
 
 const FALLBACK_LABELS = {
   requests: 'Requests',
@@ -72,15 +63,6 @@ function settingsPalette(colors) {
     background: colors.surface,
     text: colors.text,
     fontFamily: undefined,
-  };
-}
-
-function buttonPalette(colors) {
-  return {
-    primary: { background: colors.accentStrong, pressed: colors.accentStrong, hovered: colors.accentStrong, text: '#ffffff', border: 'transparent' },
-    surface: { background: colors.surfaceStrong, pressed: colors.surfaceMuted, hovered: colors.surfaceMuted, text: colors.text, border: colors.border },
-    radius: colors.radius,
-    focusStyle: colors.focusStyle,
   };
 }
 
@@ -188,7 +170,7 @@ function StatusBadge({ label, tone, colors, variant }) {
 
 function SearchButton({ label, colors, variant, onPress }) {
   if (variant !== 'web') {
-    return <Button label={label} tone="surface" size="sm" palette={buttonPalette(colors)} onPress={onPress} />;
+    return <Button label={label} tone="surface" size="sm" onPress={onPress} />;
   }
   // Matches the compact bordered button the web panel has always used.
   return <Pressable accessibilityRole="button" onPress={onPress}>
@@ -313,7 +295,7 @@ export function ArrLibraryPanels({
   seerrUrl = '',
   labels,
   palette,
-  variant = 'native',
+  variant: requested,
   onSearch,
   onCopy,
   onOpenRequest,
@@ -321,6 +303,7 @@ export function ArrLibraryPanels({
   onOpenUrl,
   emptyLabel,
 }) {
+  const variant = groupedVariant(requested);
   const colors = mergePalette(palette);
   const copy = mergeLabels(labels);
   const showRequests = seerrRequests !== undefined || Boolean(seerrError);
@@ -340,17 +323,17 @@ export function ArrLibraryPanels({
 }
 
 export function SeerrRequestsCard({
-  requests = [], error = '', seerrUrl = '', labels, palette, variant = 'native', first = true,
+  requests = [], error = '', seerrUrl = '', labels, palette, variant: requested, first = true,
   onOpenRequest, linkProps, onOpenUrl,
 }) {
+  const variant = groupedVariant(requested);
   const colors = mergePalette(palette);
   const copy = mergeLabels(labels);
   const link = <OpenLink url={seerrUrl} app="Seerr" colors={colors} copy={copy}
     linkProps={linkProps} onOpenUrl={onOpenUrl} />;
   const headerAction = seerrUrl || onOpenRequest ? <View style={styles.headerActions}>
     {link}
-    {onOpenRequest ? <Button label={copy.requestInSeerr} tone="surface" size="sm"
-      palette={buttonPalette(colors)} onPress={onOpenRequest} /> : null}
+    {onOpenRequest ? <Button label={copy.requestInSeerr} tone="surface" size="sm" onPress={onOpenRequest} /> : null}
   </View> : null;
   return <PanelSection title={copy.requests} colors={colors} variant={variant} first={first} compact
     headerAction={headerAction}>
@@ -423,26 +406,26 @@ function Busy({ colors, label }) {
  * request(seasons) }`, each resolving to the API payload; leave one out when it
  * is not available.
  */
-export function RequestPanel({ plex, seerr, refreshKey = 0, labels, palette, variant = 'native', linkProps, onOpenUrl }) {
+export function RequestPanel({ plex, seerr, refreshKey = 0, labels, palette, variant: requested, linkProps, onOpenUrl }) {
+  const variant = groupedVariant(requested);
   const colors = mergePalette(palette);
   const copy = mergeLabels(labels);
   const [watch, runPlex] = useRequestSource(plex, refreshKey);
   const [media, runSeerr] = useRequestSource(seerr, refreshKey);
   const listed = watch.data?.on_watchlist;
   const summary = media.data;
-  const buttons = buttonPalette(colors);
   const waiting = state => !state.data && !state.error;
   const requestButton = (seasons, name) => <Button label={copy.request} size="sm" disabled={media.busy}
-    accessibilityLabel={name ? `${copy.request} ${name}` : undefined} palette={buttons}
+    accessibilityLabel={name ? `${copy.request} ${name}` : undefined}
     onPress={() => runSeerr(current => current.request(seasons))} />;
 
   let plexAction = null;
   if (waiting(watch) || watch.busy) plexAction = <Busy colors={colors} label={copy.loading} />;
-  else if (listed === false) plexAction = <Button label={copy.watchlist} size="sm" palette={buttons}
+  else if (listed === false) plexAction = <Button label={copy.watchlist} size="sm"
     accessibilityLabel={copy.addToWatchlist} onPress={() => runPlex(current => current.toggle())} />;
   else if (listed === true) plexAction = <View style={styles.requestEnd}>
     <Text style={[styles.detailText, { color: colors.textMuted }]}>{copy.onWatchlist}</Text>
-    <Button label={copy.remove} size="sm" tone="surface" palette={buttons}
+    <Button label={copy.remove} size="sm" tone="surface"
       accessibilityLabel={copy.removeFromWatchlist} onPress={() => runPlex(current => current.toggle())} />
   </View>;
 
@@ -451,26 +434,26 @@ export function RequestPanel({ plex, seerr, refreshKey = 0, labels, palette, var
   else if (summary?.requestable) seerrAction = requestButton([]);
   else if (summary) seerrAction = <SeerrStatusBadge status={summary.status} labels={copy} palette={colors} />;
 
-  return <CollectionGroup palette={colors} variant={variant}>
+  return <RowGroup palette={colors} variant={variant}>
     {plex ? <RequestRow key="plex" error={watch.error} colors={colors}>
-      <CollectionRow image={plex.logo} label="Plex" palette={colors}
+      <GroupedRow image={plex.logo} label="Plex" palette={colors}
         link={platformLink(watch.data?.url, 'Plex', copy, linkProps, onOpenUrl)}>
         {/* The button sets its own cross-axis position, so a row view keeps it centred. */}
         <View style={styles.requestEnd}>{plexAction}</View>
-      </CollectionRow>
+      </GroupedRow>
     </RequestRow> : null}
     {seerr ? <RequestRow key="seerr" error={media.error} colors={colors}>
-      <CollectionExpandRow image={seerr.logo} label="Seerr" palette={colors} action={seerrAction}
+      <ExpandableRow image={seerr.logo} label="Seerr" palette={colors} action={seerrAction}
         link={platformLink(summary?.seerr_url, 'Seerr', copy, linkProps, onOpenUrl)}>
-        {(summary?.seasons || []).map(season => <CollectionRow key={season.number} label={season.name} palette={colors}>
+        {(summary?.seasons || []).map(season => <GroupedRow key={season.number} label={season.name} palette={colors}>
           <View style={styles.requestEnd}>
             {season.requestable ? requestButton([season.number], season.name)
               : <SeerrStatusBadge status={season.status} labels={copy} palette={colors} />}
           </View>
-        </CollectionRow>)}
-      </CollectionExpandRow>
+        </GroupedRow>)}
+      </ExpandableRow>
     </RequestRow> : null}
-  </CollectionGroup>;
+  </RowGroup>;
 }
 
 const styles = StyleSheet.create({

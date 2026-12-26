@@ -1,3 +1,5 @@
+import { renderSelectRowPicker } from '../surfaces/SelectRowPicker';
+import { renderBrowseSheet } from '../components/AdaptivePresentationSheet';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Linking, Modal, Pressable, StyleSheet, TextInput, Text, View } from 'react-native';
 import { Icon, SearchIcon } from '../../../frontend/ui/Icon';
@@ -13,6 +15,7 @@ import { settingsNavIcons } from '../settingsNavIcons';
 import { ListForm } from '../../../frontend/ui/ListFormView';
 import { ListImportDialog } from '../components/ListImportDialog';
 import { palette, radius, spacing } from '../theme';
+import { matchesText } from '../../../frontend/ui/foldText.mjs';
 
 export const surface = {
   id: 'LISTS',
@@ -93,7 +96,7 @@ export default function ListsScreen({ navigate }) {
   const [notice, setNotice] = useState('');
   const [form, setForm] = useState(null);
   const [formErrors, setFormErrors] = useState({});
-  const [saving, setSaving] = useState(false);
+  const [pendingAction, setPendingAction] = useState(null);
 
   const signedOut = transport.mode !== 'server';
 
@@ -181,6 +184,7 @@ export default function ListsScreen({ navigate }) {
   }
 
   async function submitForm(values) {
+    if (pendingAction) return;
     const { errors, name, slug } = validate(values);
     if (Object.keys(errors).length) {
       setFormErrors(errors);
@@ -190,7 +194,7 @@ export default function ListsScreen({ navigate }) {
       setNotice('Sign in to create or edit lists.');
       return;
     }
-    setSaving(true);
+    setPendingAction('save');
     try {
       const fields = {
         name,
@@ -224,7 +228,7 @@ export default function ListsScreen({ navigate }) {
     } catch (cause) {
       setFormErrors({ form: cause?.message || 'The list could not be saved.' });
     } finally {
-      setSaving(false);
+      setPendingAction(null);
     }
   }
 
@@ -233,16 +237,18 @@ export default function ListsScreen({ navigate }) {
       setNotice('Sign in to delete lists.');
       return;
     }
-    setSaving(true);
+    setPendingAction('delete');
     try {
       await transport.remove({ listId: list.id });
       setNotice(`"${list.name}" was deleted.`);
       setReloadToken(current => current + 1);
       closeForm();
     } catch (cause) {
-      setNotice(cause?.message || 'The list could not be deleted.');
+      const message = cause?.message || 'The list could not be deleted.';
+      setFormErrors({ form: message });
+      setNotice(message);
     } finally {
-      setSaving(false);
+      setPendingAction(null);
     }
   }
 
@@ -278,9 +284,7 @@ export default function ListsScreen({ navigate }) {
   );
 
   const filtered = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (!query) return lists;
-    return lists.filter(list => list.name.toLowerCase().includes(query));
+    return lists.filter(list => matchesText(list.name, search));
   }, [lists, search]);
 
   const searching = Boolean(search.trim());
@@ -361,14 +365,14 @@ export default function ListsScreen({ navigate }) {
         {importKind ? <ListImportDialog kind={importKind} transport={transport}
           onClose={() => setImportKind(null)}
           onDone={() => setReloadToken(current => current + 1)} /> : null}
-        {form ? <ListForm
+        {form ? <ListForm renderSheet={renderBrowseSheet} renderSelectPicker={renderSelectRowPicker}
         key={form.listId || (form.smart ? 'create-smart' : 'create')}
         mode={form.mode}
         list={formList}
         tagSuggestions={tagSuggestions}
         collaboratorSuggestions={[]}
         errors={formErrors}
-        pending={saving}
+        pendingAction={pendingAction}
         canDelete={form.mode === 'edit' ? !!activeList?.canDelete : false}
         palette={palette}
         onSubmit={submitForm}

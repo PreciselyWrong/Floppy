@@ -1,5 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Linking, Modal, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { renderSelectRowPicker } from '../surfaces/SelectRowPicker';
+import { renderBrowseSheet } from '../components/AdaptivePresentationSheet';
+import { useMobileGridLayout } from '../data/useMobileGridLayout';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Keyboard, Linking, Modal, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Screen } from '../components/Screen';
 import { getActiveAuthSession } from '../data/authSession';
 import { getSidebarListPins, subscribeSidebarListPins, toggleSidebarListPin } from '../data/sidebarListPins';
@@ -16,10 +19,12 @@ import {
   listsFromPayload,
   memberUsernames,
   recommendationsFromPayload,
+  appendResults,
   searchPaginationFromPayload,
   searchResultsFromPayload,
   smartOptionsFromPayload,
   smartRulesFromPayload,
+  sortPreferenceFromPayload,
   tiersFromPayload,
 } from '../data/listTransportCore';
 import { libraryMediaTypeOptions } from '../data/libraryTransportCore';
@@ -34,22 +39,26 @@ import { ListHeader } from '../../../frontend/ui/ListHeader';
 import { ListInformationModal } from '../../../frontend/ui/ListInformation';
 import FloatingActionTrigger from '../surfaces/FloatingActionTrigger';
 import { ListForm } from '../../../frontend/ui/ListFormView';
+import { CoverDialog } from '../surfaces/CoverDialog';
+import { renderListMenu, renderViewMenu } from '../surfaces/ListMenu';
+import { Toast } from '../../../frontend/ui/MediaCardFormControls';
 import { ListMembershipPopup } from '../../../frontend/ui/ListMembership';
 import { ListPeople } from '../../../frontend/ui/ListPeople';
 import { ListBulkBar, ListResults } from '../../../frontend/ui/ListResults';
 import { SmartRuleBuilder, SmartRuleSummary } from '../../../frontend/ui/SmartRules';
-import { ListItemPreview, ListItemSearch } from '../../../frontend/ui/ListSearchView';
+import { ListItemSearch } from '../../../frontend/ui/ListSearchView';
 import { ConfirmDialog } from '../../../frontend/settings/ConfirmDialog';
 import { ListRecommendations } from '../../../frontend/ui/ListRecommendationsView';
 import { TierBoard } from '../../../frontend/ui/TierBoard';
 import { palette, radius, spacing } from '../theme';
+import { matchesText } from '../../../frontend/ui/foldText.mjs';
 
 export const surface = {
   id: 'LIST-DETAIL',
   status: 'ported',
   title: 'List detail on real data',
   where: 'List detail screen: header, actions, controls, results, tiers, membership, activity and recommendations',
-  note: 'The detail page renders the shared ListDetailPageView composition. Signed-in loads page through GET /api/v1/lists/{id}/ (200 items a request, with server search, media type and the title, rating and release sorts) until the list ends, then read the saved tiers from GET .../tiers/. Smart lists (is_smart) show the rules summary and, for editors, the smart-rule editor on GET/PUT .../smart-rules/ with the option lists from .../smart-rules/options/, plus Sync now on POST .../smart-sync/; they hide the tier board and manual ordering. The tier board saves definitions, moves, fill and undo through /api/v1/lists/{id}/tiers/. Add Item and Add Recommendation search GET /api/v1/search/{type}/ and submit through PUT /api/v1/media/.../lists/{id}/ and POST /api/v1/lists/{id}/recommendations/, with approvals and denies on the same recommendation routes. Bulk status, collection, add to list and apply tag use /api/v1/library/bulk/*; custom order moves call POST .../items/reorder/. Members are added by username (PUT .../collaborators/ and .../viewers/); the edit form also saves tags, public notes and the smart flag. Export CSV reads GET .../export/ and saves the text through the platform file flow. List information (description, completion, media type mix, visibility, people, smart rule summary) opens from the title icon on wide layouts and a floating information button on narrow ones, both rendering the shared ListInformation panel, which replaces the former media-type-breakdown popover. Add Plays to History from selection, the column menu, pin to sidebar and tier PNG export are not available here. iOS/Android runtime verification is separate from the Expo compile check.',
+  note: 'The detail page renders the shared ListDetailPageView composition. Signed-in loads page through GET /api/v1/lists/{id}/ (200 items a request, with server search, media type and the title, rating and release sorts) until the list ends, then read the saved tiers from GET .../tiers/. The saved default sort hydrates from GET .../sort-default/ before items load and saves through PUT/DELETE on the same route. Smart lists (is_smart) show the rules summary and, for editors, the smart-rule editor on GET/PUT .../smart-rules/ with the option lists from .../smart-rules/options/, plus Sync now on POST .../smart-sync/; they hide the tier board and manual ordering. The tier board saves definitions, moves, fill and undo through /api/v1/lists/{id}/tiers/. Add Item and Add Recommendation search GET /api/v1/search/{type}/ and submit through PUT /api/v1/media/.../lists/{id}/ and POST /api/v1/lists/{id}/recommendations/, with approvals and denies on the same recommendation routes. Bulk status, collection, add to list and apply tag use /api/v1/library/bulk/*; custom order moves call POST .../items/reorder/. Members are added by username (PUT .../collaborators/ and .../viewers/); the edit form also saves tags, public notes and the smart flag. Export CSV reads GET .../export/ and saves the text through the platform file flow. List information (description, completion, media type mix, visibility, people, smart rule summary) opens from the title icon on wide layouts and a floating information button on narrow ones, both rendering the shared ListInformation panel, which replaces the former media-type-breakdown popover. Add Plays to History from selection, the column menu, pin to sidebar and tier PNG export are not available here. iOS/Android runtime verification is separate from the Expo compile check.',
 };
 
 // Status words the bulk endpoint accepts (app Status values).
@@ -59,6 +68,13 @@ const BULK_STATUSES = ['Completed', 'In progress', 'Paused', 'Planning', 'Droppe
 // The list API sorts these fields on the server; the rest sort on the loaded
 // items, which is complete once every page has arrived.
 const SERVER_SORTS = { title: 'title', score: 'score', release_date: 'release_datetime' };
+
+// The sorts this screen can apply; a saved web-only pick (platform, tier)
+// leaves the screen's own default in place until the user chooses here.
+const NATIVE_LIST_SORTS = [
+  'custom', 'date_added', 'end_date', 'media_type', 'progress', 'score',
+  'release_date', 'start_date', 'status', 'title',
+];
 
 const ACTIVITY_TYPE_LABELS = {
   item_added: 'Item Added',
@@ -82,7 +98,7 @@ function listPalette() {
   return { ...palette, disabled: palette.textMuted, backdrop: palette.overlay };
 }
 
-const SEARCH_IDLE = { query: '', mediaType: 'movie', page: 1, results: [], totalPages: 1, status: 'idle', error: '' };
+const SEARCH_IDLE = { query: '', mediaType: 'movie', page: 1, results: [], totalPages: 1, status: 'idle', error: '', loadingMore: false, moreError: '', attempt: 0 };
 
 function defaultFilters(list) {
   return {
@@ -184,7 +200,7 @@ function resultCardModel(result) {
   return {
     title: result.title,
     image: { src: result.image, fallback: '', source: 'primary' },
-    shape: result.mediaType === 'game' ? 'square' : result.mediaType === 'video' ? 'landscape' : 'poster',
+    shape: result.mediaType === 'video' ? 'landscape' : 'poster',
     video: result.mediaType === 'video',
     href: null,
     statusChip: null,
@@ -194,17 +210,24 @@ function resultCardModel(result) {
   };
 }
 
-function resultPreviewModel(result) {
+// Search answers with a title and a poster; `loaded` is the title's own details, once they arrive.
+function resultPreviewModel(result, loaded, loading = false) {
+  const details = loaded?.details || {};
   return {
     title: result.title,
     mediaTypeLabel: result.mediaTypeLabel,
     year: result.year,
-    score: null,
-    scoreCount: null,
-    genres: result.platforms,
-    synopsis: '',
+    score: loaded?.score ?? null,
+    scoreCount: loaded?.score_count ?? null,
+    genres: loaded?.genres?.length ? loaded.genres : result.platforms,
+    synopsis: loaded?.synopsis || '',
+    loading,
     image: { src: result.image },
-    details: result.platforms?.length ? { format: result.platforms.join(', ') } : {},
+    details: {
+      ...(result.platforms?.length ? { format: result.platforms.join(', ') } : {}),
+      ...details,
+      studios: (loaded?.studios || []).map(studio => studio?.name || studio).filter(name => typeof name === 'string'),
+    },
   };
 }
 
@@ -225,7 +248,7 @@ function DialogFrame({ title, subtitle, onClose, children }) {
             <Title size="sheet" color={palette.text}>{title}</Title>
             {subtitle ? <Text style={[styles.dialogSubtitle, { color: palette.textMuted }]}>{subtitle}</Text> : null}
           </View>
-          <Button label="Close" tone="surface" onPress={onClose} palette={palette} />
+          <Button label="Close" tone="surface" onPress={onClose} />
         </View>
         {children}
       </View>
@@ -234,6 +257,7 @@ function DialogFrame({ title, subtitle, onClose, children }) {
 }
 
 export default function ListDetailScreen({ params, onBack, navigate }) {
+  const mobileGridLayout = useMobileGridLayout();
   const { width } = useWindowDimensions();
   const transport = useMemo(
     () => createListTransport(params?.listTransport),
@@ -252,6 +276,8 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
   const [reloadToken, setReloadToken] = useState(0);
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState(() => defaultFilters(params?.list || {}));
+  const [sortDefault, setSortDefault] = useState(null);
+  const [sortHydrated, setSortHydrated] = useState(transport.mode !== 'server');
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkMessage, setBulkMessage] = useState('');
@@ -261,6 +287,9 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
   const [editOpen, setEditOpen] = useState(false);
   const [formErrors, setFormErrors] = useState({});
   const [savingForm, setSavingForm] = useState(false);
+  const [deletingForm, setDeletingForm] = useState(false);
+  const [coverOpen, setCoverOpen] = useState(false);
+  const [customCover, setCustomCover] = useState(false);
   const [activity, setActivity] = useState({ open: false, loading: false, error: '', entries: [] });
   const [recommendations, setRecommendations] = useState({ open: false, loading: false, error: '', entries: [] });
   const [addFlow, setAddFlow] = useState(null);
@@ -290,6 +319,40 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
     return () => clearTimeout(timer);
   }, [search]);
 
+  // Hydrate the saved default sort before any items load, so every page is
+  // fetched (and server-sorted) in the order the list actually opens with;
+  // applying it after the first page would leave page one in the old order.
+  useEffect(() => {
+    if (signedOut) {
+      setSortHydrated(true);
+      return undefined;
+    }
+    const listId = params?.list?.id || list.id;
+    if (!listId) return undefined;
+    let active = true;
+    transport.loadSortDefault({ listId })
+      .then(payload => {
+        if (!active) return;
+        const preference = sortPreferenceFromPayload(payload);
+        setSortDefault(preference);
+        if (preference?.saved && NATIVE_LIST_SORTS.includes(preference.saved.sort)) {
+          setFilters(current => ({
+            ...current,
+            sort: preference.saved.sort,
+            direction: preference.saved.direction,
+          }));
+        }
+        setSortHydrated(true);
+      })
+      .catch(() => {
+        if (active) setSortHydrated(true);
+      });
+    return () => { active = false; };
+    // list.id is only a fallback for the navigation param; refetching when
+    // the loaded summary lands would reset a sort the user just picked.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [transport, signedOut, params?.list?.id]);
+
   const serverType = filters.mediaTypes.length === 1 ? filters.mediaTypes[0] : '';
   const serverSortField = SERVER_SORTS[filters.sort] || '';
   const serverSort = serverSortField ? `${serverSortField}_${filters.direction === 'asc' ? 'asc' : 'desc'}` : '';
@@ -301,6 +364,7 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
       setLoadError('');
       return undefined;
     }
+    if (!sortHydrated) return undefined;
     const listId = params?.list?.id || list.id;
     if (!listId) {
       setLoading(false);
@@ -358,7 +422,7 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
       }
     })();
     return () => { active = false; };
-  }, [transport, signedOut, params?.list?.id, list.id, reloadToken, serverSearch, serverType, serverSort]);
+  }, [transport, signedOut, sortHydrated, params?.list?.id, list.id, reloadToken, serverSearch, serverType, serverSort]);
 
   // Smart rules and their option lists load for editors of a smart list.
   useEffect(() => {
@@ -414,6 +478,9 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
         { value: 'table', label: 'Table' },
         ...(isSmart ? [] : [{ value: 'tiers', label: 'Tiers' }]),
       ],
+      // Hidden while editing smart rules: there the rule's own sort is
+      // being edited, and a personal default must not blur into it (#1761).
+      sortDefault: !signedOut && !rulesEditing ? sortDefault : null,
       ranges: [
         { key: 'rating', label: 'Rating', type: 'number', placeholder: '0-10' },
         {
@@ -431,14 +498,13 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
         },
       ],
     };
-  }, [items, isSmart, knownTypes]);
+  }, [items, isSmart, knownTypes, signedOut, rulesEditing, sortDefault]);
 
   const visibleItems = useMemo(() => {
-    const query = search.trim().toLowerCase();
     const rating = ratingRange(filters.ranges.rating);
     const dateRange = filters.ranges.dateAdded || {};
     const filtered = items.filter(item => {
-      if (query && !item.title.toLowerCase().includes(query)) {
+      if (!matchesText(item.title, search)) {
         return false;
       }
       if (filters.mediaTypes.length && !filters.mediaTypes.includes(item.mediaType)) {
@@ -501,6 +567,21 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
   const shareLinks = useMemo(() => shareLinksFor(list), [list.id, list.publicSlug, list.visibility]);
 
   function changeFilters(intent) {
+    // Saving a default sort never reloads items: they are already shown in
+    // the order being saved.
+    if (intent.type === 'sortDefault') {
+      const listId = params?.list?.id || list.id;
+      if (!listId || signedOut) return;
+      transport.saveSortDefault({
+        listId, scope: intent.scope, sort: intent.sort, direction: intent.direction,
+      })
+        .then(payload => {
+          const preference = sortPreferenceFromPayload(payload);
+          if (preference) setSortDefault(preference);
+        })
+        .catch(cause => setNotice(cause?.message || 'The default sort could not be saved.'));
+      return;
+    }
     setFilters(current => {
       if (intent.type === 'clear') {
         return defaultFilters(list);
@@ -775,11 +856,22 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
   }
 
   function updateAddFlow(patch) {
-    setAddFlow(current => ({ ...current, ...patch, page: patch.page ?? 1 }));
+    setAddFlow(current => ({ ...current, page: 1, loadingMore: false, moreError: '', ...patch }));
+  }
+
+  // The search asks for its next page as the end of the results scrolls in.
+  function loadMoreResults() {
+    setAddFlow(current => (!current || current.status !== 'ready' || current.loadingMore || current.moreError
+      || current.page >= current.totalPages ? current
+      : { ...current, page: current.page + 1, loadingMore: true }));
+  }
+
+  function retryMoreResults() {
+    setAddFlow(current => current && ({ ...current, attempt: current.attempt + 1, loadingMore: true, moreError: '' }));
   }
 
   function changeAddQuery(query) {
-    updateAddFlow({ query, results: [], status: query.trim().length < 2 ? 'short' : 'loading', error: '' });
+    updateAddFlow({ query, page: 1, results: [], status: query.trim().length < 2 ? 'short' : 'loading', error: '' });
   }
 
   useEffect(() => {
@@ -804,29 +896,31 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
           }));
           setAddFlow(current => ({
             ...current,
-            results: mapped,
+            results: current.page > 1 ? appendResults(current.results, mapped) : mapped,
             totalPages: pagination.totalPages,
             status: 'ready',
             error: '',
+            loadingMore: false,
           }));
         })
         .catch(cause => {
           if (!active) return;
-          setAddFlow(current => ({
-            ...current,
-            results: [],
-            status: 'error',
-            error: cause?.message || 'The search could not load.',
-          }));
+          const message = cause?.message || 'The search could not load.';
+          // A later page that fails keeps what is shown and offers that page again.
+          setAddFlow(current => (current.page > 1
+            ? { ...current, loadingMore: false, moreError: message }
+            : { ...current, results: [], status: 'error', error: message }));
         });
-    }, 300);
+    }, addFlow.page > 1 ? 0 : 300);
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [transport, addFlow?.query, addFlow?.mediaType, addFlow?.page]);
+  }, [transport, addFlow?.query, addFlow?.mediaType, addFlow?.page, addFlow?.attempt]);
 
   function selectSearchResult(result) {
+    // The preview fills the sheet, so the keyboard must not cover its buttons.
+    Keyboard.dismiss();
     const mode = addFlow?.mode || 'add';
     setPreview({
       mode,
@@ -834,7 +928,12 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
       alreadyInList: items.some(item => sameMedia(item.identity, result)),
       alreadyRecommended: mode === 'recommend'
         && recommendations.entries.some(rec => rec.title === result.title),
+      loading: true,
     });
+    // The details only inform the choice: without them the title can still be added.
+    const settle = loaded => setPreview(current => (current?.result === result
+      ? { ...current, loaded, loading: false } : current));
+    transport.loadItem({ item: result }).then(settle, () => settle(null));
   }
 
   async function confirmPreview() {
@@ -842,6 +941,7 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
       return;
     }
     const { mode, result } = preview;
+    setPreview(current => ({ ...current, busy: true, error: '' }));
     try {
       if (mode === 'add') {
         await transport.addItem({ listId: list.id, item: result });
@@ -854,11 +954,12 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
       }
       closeAddFlow();
     } catch (cause) {
-      setNotice(cause?.message || 'The change could not be saved.');
+      setPreview(current => current && ({ ...current, busy: false, error: cause?.message || 'The change could not be saved.' }));
     }
   }
 
   async function submitEditForm(values) {
+    if (savingForm || deletingForm) return;
     const name = String(values.name || '').trim();
     if (!name) {
       setFormErrors({ name: 'Enter a list name.' });
@@ -914,15 +1015,20 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
   }
 
   async function deleteList() {
+    if (savingForm || deletingForm) return;
+    setDeletingForm(true);
     try {
       await transport.remove({ listId: list.id });
-      setEditOpen(false);
-      setNotice(`"${list.name}" was deleted.`);
-      if (onBack) {
-        onBack();
-      }
     } catch (cause) {
       setFormErrors({ form: cause?.message || 'The list could not be deleted.' });
+      setDeletingForm(false);
+      return;
+    }
+    setDeletingForm(false);
+    setEditOpen(false);
+    setNotice(`"${list.name}" was deleted.`);
+    if (onBack) {
+      onBack();
     }
   }
 
@@ -1059,6 +1165,21 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
     }
   }
 
+  const loadCovers = useCallback(async () => {
+    const covers = await transport.loadListCovers({ listId: list.id });
+    setCustomCover(covers.custom);
+    return covers;
+  }, [transport, list.id]);
+
+  async function syncMetadata() {
+    try {
+      const payload = await transport.syncListMetadata({ listId: list.id });
+      setNotice(payload?.detail || '');
+    } catch (cause) {
+      setNotice(cause?.message || 'The titles could not be synced.');
+    }
+  }
+
   function openShareLink(row) {
     const url = shareLinks?.[row.key];
     if (!url) {
@@ -1147,10 +1268,14 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
   // action button's corner (the Statistics preferences pattern, safe-area
   // aware); wide layouts use the icon beside the title, and bulk
   // selection hides the button so it never covers the bulk bar.
-  return <Screen chrome={false} floating={width < 640 && !selectMode
-    ? <FloatingActionTrigger palette={LIST_PALETTE} icon={actionIcons.info}
-        label="List information" testID="list-information-fab" onPress={() => setInfoOpen(true)} />
-    : null}>
+  const corner = width < 640 && !selectMode;
+  return <Screen chrome={false} floating={<>
+    {corner ? <FloatingActionTrigger palette={LIST_PALETTE} icon={actionIcons.info}
+      label="List information" testID="list-information-fab" onPress={() => setInfoOpen(true)} /> : null}
+    {/* What an action did floats over the page and leaves by itself, so it never moves the list. */}
+    {notice ? <Toast message={notice} palette={LIST_PALETTE} duration={6000} onDismiss={() => setNotice('')}
+      style={[styles.toast, { right: corner ? 88 : 16 }]} /> : null}
+  </>}>
     <ListDetailPageView
       header={<View style={styles.header}>
         <ListHeader
@@ -1161,6 +1286,7 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
           onExport={exportCsv}
           onMore={() => setMembersOpen(true)}
           onEdit={openEditForm}
+          renderMenu={renderListMenu}
           onInfo={width >= 640 ? () => setInfoOpen(true) : null}
           trailing={<>
             {canEdit && width >= 640 ? <Pressable accessibilityRole="button" accessibilityState={{ selected: selectMode }}
@@ -1172,6 +1298,7 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
           menu={canEdit ? [
             ...(!isSmart ? [{ key: 'add', label: 'Add Item', onPress: () => openAddFlow('add') }] : []),
             ...(list.canRecommend ? [{ key: 'addRecommendation', label: 'Add Recommendation', onPress: () => openRecommendations({ submitFlow: true }) }] : []),
+            { key: 'cover', label: 'Change Cover', onPress: () => setCoverOpen(true) },
             { key: 'edit', label: 'Edit List', onPress: openEditForm },
             ...(isSmart && !rulesEditing ? [{ key: 'editSmart', label: 'Edit Smart Rules', onPress: () => {
               setDraftRules(smartRules);
@@ -1181,16 +1308,17 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
             { key: 'export', label: 'Export CSV', onPress: exportCsv },
             { key: 'activity', label: 'List Activity', onPress: openActivity },
             ...(pinState.scope ? [{ key: 'pin', label: pinState.pins.some(item => String(item.id) === String(list.id)) ? 'Unpin from Sidebar' : 'Pin to Sidebar', onPress: togglePin }] : []),
+            { key: 'syncMetadata', label: 'Sync Metadata', onPress: syncMetadata },
             ...(list.canRecommend ? [{ key: 'recommendations', label: 'View Recommendations', onPress: () => openRecommendations({}) }] : []),
           ] : null} />
         {headerActions ? <View style={styles.headerActions}>{headerActions}</View> : null}
       </View>}
-      notice={loading || loadError || notice || signedOutNotice || loadingMore
+      notice={loading || loadError || signedOutNotice || loadingMore
         ? <View style={styles.noticeRow}>
           <Text style={styles.notice}>
             {loading
               ? 'Loading list…'
-              : loadError || signedOutNotice || notice
+              : loadError || signedOutNotice
                 || `Loading more items… ${items.length} of ${list.itemsCount || items.length}`}
           </Text>
           {loadError ? <Button label="Try again" tone="surface" onPress={() => setReloadToken(current => current + 1)} /> : null}
@@ -1256,10 +1384,11 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
           trailing={<ViewToggle
             options={options.views.map(view => ({
               ...view,
-              icon: view.value === 'grid' ? 'grid' : view.value === 'table' ? 'table' : 'list',
+              icon: view.value === 'grid' ? 'fourSquare' : view.value === 'table' ? 'table' : 'list',
             }))}
             value={filters.view}
             palette={FILTER_PALETTE}
+            renderMenu={renderViewMenu}
             onChange={value => changeFilters({ type: 'set', key: 'view', value })} />}
           onChange={changeFilters} />
       </View>}
@@ -1286,6 +1415,7 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
         onUndoFill={undoTierFill}
         onExport={openTierExport}
         onOpenItem={openItem} /></> : <ListResults
+        mobileGridLayout={mobileGridLayout}
         items={visibleItems}
         layout={filters.view}
         sort={filters.sort}
@@ -1317,7 +1447,7 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
         onBrowse={() => navigate?.('Search', { query: '' })} />}
       footer={<ListPeople people={list.people} palette={LIST_PALETTE} onOpen={openPerson} />}
       dialogs={<>
-        <ListInformationModal
+        <ListInformationModal renderSheet={renderBrowseSheet}
           open={infoOpen}
           onClose={() => setInfoOpen(false)}
           palette={LIST_PALETTE}
@@ -1345,21 +1475,26 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
           onRemoveMember={removeMember}
           onOpenLink={openShareLink} />
 
-        {editOpen ? <ListForm
+        <CoverDialog open={coverOpen} load={loadCovers} palette={{ ...palette, ...palette.mediaCard }}
+          save={cover => transport.saveListCover({ listId: list.id, ...cover })}
+          remove={customCover ? () => transport.removeListCover({ listId: list.id }) : undefined}
+          onSaved={() => { setCoverOpen(false); setNotice('Cover updated.'); }}
+          onClose={() => setCoverOpen(false)} />
+        {editOpen ? <ListForm renderSheet={renderBrowseSheet} renderSelectPicker={renderSelectRowPicker}
           key={list.id || 'edit'}
           mode="edit"
           list={editList}
           tagSuggestions={[]}
           collaboratorSuggestions={[]}
           errors={formErrors}
-          pending={savingForm}
+          pendingAction={deletingForm ? 'delete' : savingForm ? 'save' : null}
           canDelete={!!list.canDelete}
           palette={palette}
           onSubmit={submitEditForm}
           onDelete={deleteList}
           onClose={() => setEditOpen(false)} /> : null}
 
-        {addFlow && !preview ? <ListItemSearch
+        {addFlow ? <ListItemSearch renderSheet={renderBrowseSheet}
           mode={addFlow.mode}
           listName={list.name}
           query={addFlow.query}
@@ -1368,25 +1503,19 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
           results={addFlow.results}
           status={addFlow.status}
           error={addFlow.error}
-          page={addFlow.page}
-          totalPages={addFlow.totalPages}
+          loadingMore={addFlow.loadingMore}
+          moreError={addFlow.moreError}
           palette={palette}
           onQueryChange={changeAddQuery}
-          onMediaTypeChange={value => updateAddFlow({ mediaType: value, status: 'idle', results: [] })}
-          onPage={page => updateAddFlow({ page })}
+          onMediaTypeChange={value => updateAddFlow({ mediaType: value, page: 1, status: 'idle', results: [] })}
+          onLoadMore={loadMoreResults}
+          onRetryMore={retryMoreResults}
           onSelectResult={selectSearchResult}
+          preview={preview ? { media: resultPreviewModel(preview.result, preview.loaded, preview.loading), alreadyInList: preview.alreadyInList,
+            alreadyRecommended: preview.alreadyRecommended, error: preview.error, busy: preview.busy } : null}
+          onConfirmPreview={confirmPreview}
+          onClosePreview={() => setPreview(null)}
           onClose={closeAddFlow} /> : null}
-
-        {preview ? <ListItemPreview
-          open
-          mode={preview.mode}
-          media={resultPreviewModel(preview.result)}
-          alreadyInList={preview.alreadyInList}
-          alreadyRecommended={preview.alreadyRecommended}
-          palette={palette}
-          onConfirm={confirmPreview}
-          onClose={() => setPreview(null)} /> : null}
-
         {activity.open ? <DialogFrame
           title="Activity History"
           subtitle={`View recent activity for "${list.name}"`}
@@ -1443,6 +1572,7 @@ export default function ListDetailScreen({ params, onBack, navigate }) {
 }
 
 const styles = StyleSheet.create({
+  toast: { position: 'absolute', left: 16, bottom: 24, zIndex: 11 },
   header: { gap: spacing.sm },
   smart: { gap: spacing.sm },
   noticeRow: { gap: spacing.sm, alignItems: 'flex-start' },

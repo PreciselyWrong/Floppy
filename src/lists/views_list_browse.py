@@ -23,6 +23,8 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
 from app import helpers
+from app.models.choices import ReviewVisibility
+from app.services import reviews as review_service
 from app.templatetags import app_tags
 from integrations.imports import trakt as trakt_imports
 from integrations.models import MDBListAccount, TraktAccount
@@ -44,6 +46,11 @@ User = get_user_model()
 
 def _attach_cached_covers(custom_lists):
     """Reuse resolved covers without doing provider lookups during page render."""
+    chosen = [cl for cl in custom_lists if cl.cover_image]
+    for custom_list in chosen:
+        custom_list.cover_cache_key = None
+        custom_list.cached_cover_url = custom_list.cover_image
+    custom_lists = [cl for cl in custom_lists if not cl.cover_image]
     first_item = CustomListItem.objects.filter(custom_list_id=OuterRef("pk")).order_by(
         "date_added", "pk"
     )
@@ -119,6 +126,18 @@ def user_profile(request, username):
     # Determine if this is the current user's own profile
     is_own_profile = request.user.is_authenticated and request.user == profile_user
 
+    # Reviews row (issue #2449): public reviews for visitors, every review
+    # (including private/unlisted) on the owner's own profile.
+    review_entries = review_service.reviews_for_user(
+        profile_user,
+        visibilities=(
+            None if is_own_profile else [ReviewVisibility.PUBLIC]
+        ),
+    )
+    presented_reviews = review_service.apply_reviews_query(
+        [review_service.review_context(entry) for entry in review_entries]
+    )
+
     # Determine base template: use public template for anonymous users, regular for authenticated
     public_view = not request.user.is_authenticated
     base_template = "base_public.html" if public_view else "base.html"
@@ -127,6 +146,7 @@ def user_profile(request, username):
         request,
         "lists/user_profile.html",
         {
+            "user": request.user,
             "profile_user": profile_user,
             "custom_lists": public_lists,
             "tag_sections": tag_sections,
@@ -134,6 +154,13 @@ def user_profile(request, username):
             "public_view": public_view,
             "base_template": base_template,
             "profile_username": username,
+            "profile_reviews_props": {
+                "reviews": review_service.list_props(
+                    presented_reviews[:4], request.user, show_visibility=is_own_profile
+                ),
+                "labels": review_service.list_labels(),
+            },
+            "profile_reviews_count": len(presented_reviews),
         },
     )
 
@@ -188,7 +215,7 @@ def lists(request):
 
     if search_query:
         custom_lists = custom_lists.filter(
-            Q(name__icontains=search_query) | Q(description__icontains=search_query),
+            Q(name__folded__contains=search_query) | Q(description__folded__contains=search_query),
         )
 
     if selected_media_type != "all":
@@ -316,10 +343,6 @@ def lists(request):
         response["X-Cache-Buster"] = str(cache_buster)
         return response
 
-    create_list_form = CustomListForm(
-        user=request.user,
-        available_tags=available_tags,
-    )
     # Trakt refuses non-HTTPS redirect URIs, so this instance may only be able to
     # connect through the device code flow, which registers the OOB value (#681).
     trakt_redirect_uri = request.build_absolute_uri(reverse("trakt_lists_callback"))
@@ -334,7 +357,7 @@ def lists(request):
         "lists/custom_lists.html",
         {
             "custom_lists": lists_page,
-            "form": create_list_form,
+            "available_tags": available_tags,
             "current_sort": sort_by,
             "current_direction": direction,
             "sort_choices": ListSortChoices.choices,

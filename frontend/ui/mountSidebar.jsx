@@ -4,6 +4,8 @@ import { mountRoot } from '../settings/root';
 import { Icon } from './Icon';
 import { brandPresentation } from './mountBrandStyle';
 import { Sidebar } from './Sidebar';
+import { useSidebarEdge } from './useSidebarEdge.web';
+import { markCurrentSavedViews } from './savedViewHref.mjs';
 import { rootStyle } from './rootStyle.web';
 
 // Browser integration for the shared sidebar: theme tokens, HTMX boost, the
@@ -190,7 +192,23 @@ function SidebarView({ host, props }) {
   const [pins, setPins] = useState(readPins);
   const pinned = pins.nav.filter(key => props.pinKeys.includes(key));
   const rawLists = pins.lists;
-  const [pathname] = useState(() => window.location.pathname);
+  const [currentHref, setCurrentHref] = useState(
+    () => `${window.location.pathname}${window.location.search}`,
+  );
+  const pathname = currentHref.split('?')[0];
+
+  // Boosted swaps and filter URL syncs change the address without remounting
+  // the preserved sidebar, so its current-view indication follows the URL.
+  useEffect(() => {
+    const sync = () => setCurrentHref(`${window.location.pathname}${window.location.search}`);
+    const events = ['popstate', 'htmx:pushedIntoHistory', 'htmx:popstate', 'floppy:url-synced'];
+    events.forEach(name => window.addEventListener(name, sync));
+    document.body.addEventListener('htmx:afterRequest', sync);
+    return () => {
+      events.forEach(name => window.removeEventListener(name, sync));
+      document.body.removeEventListener('htmx:afterRequest', sync);
+    };
+  }, []);
 
   useEffect(() => {
     const onPins = () => setPins(readPins());
@@ -233,18 +251,26 @@ function SidebarView({ host, props }) {
   }), [pinned, decoratedLists, togglePin, unpinList]);
 
   const model = useMemo(() => {
-    const decorate = item => ({
-      ...item,
-      open: item.type === 'group'
-        ? item.views.some(view => view.current) || readOpen(item.key) === '1'
-        : item.type === 'lists'
-          ? readOpen('lists') === null
-            ? rawLists.length > 0
-            : readOpen('lists') === '1' || rawLists.some(entry => entry.url === pathname)
-          : undefined,
-      platformProps: item.href ? { href: item.href } : undefined,
-      views: item.views?.map(view => ({ ...view, platformProps: { href: view.href } })),
-    });
+    const decorate = item => {
+      const views = item.views
+        ? markCurrentSavedViews(
+          item.views.map(view => ({ ...view, platformProps: { href: view.href } })),
+          currentHref,
+        )
+        : item.views;
+      return {
+        ...item,
+        open: item.type === 'group'
+          ? views.some(view => view.current) || readOpen(item.key) === '1'
+          : item.type === 'lists'
+            ? readOpen('lists') === null
+              ? rawLists.length > 0
+              : readOpen('lists') === '1' || rawLists.some(entry => entry.url === pathname)
+            : undefined,
+        platformProps: item.href ? { href: item.href } : undefined,
+        views,
+      };
+    };
     return {
       ...props,
       logo: props.logo.brand
@@ -258,7 +284,7 @@ function SidebarView({ host, props }) {
         logoutPlatformProps: { href: props.bottom.logoutAction, 'data-hx-boost': 'false' },
       },
     };
-  }, [props, rawLists, pathname]);
+  }, [props, rawLists, pathname, currentHref]);
 
   const brandStyle = useMemo(() => brandPresentation(props.logo.brand, palette), [props, palette]);
 
@@ -286,10 +312,12 @@ function SidebarView({ host, props }) {
     if (item?.href) window.location.assign(item.href);
   }, []);
 
+  const edge = useSidebarEdge(host, props.labels.resize);
+
   return <React.Fragment>
     <MobileState host={host} />
     <HtmxBridge host={host} />
-    <Sidebar model={model} pins={pinModel} palette={palette} labels={props.labels}
+    <Sidebar edge={edge} model={model} pins={pinModel} palette={palette} labels={props.labels}
       brandPresentation={brandStyle}
       renderIcon={renderIcon} rowActions={finePointer ? 'hover' : 'always'} enableSortable={enableSortable}
       onNavigate={onNavigate} onToggleGroup={writeOpen} onToggleLists={open => writeOpen('lists', open)}

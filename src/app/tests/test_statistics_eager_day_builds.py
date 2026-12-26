@@ -202,9 +202,12 @@ class EagerDayBuildEquivalenceTests(TestCase):
         # Entries that span days: nothing starts on the middle days, which
         # must still carry them.
         cls.spanned_days = [date(2023, 12, 29), date(2023, 12, 30)]
+        # A game kept longer than one session has no play time of its own, but
+        # still marks the middle days as tracked; one with recorded progress
+        # lands on its completion day (see "Game time allocation" in docs/architecture/statistics-sync.md).
         Game.objects.create(
             item=_item(MediaTypes.GAME.value, "g1"),
-            user=user, status=done, progress=300,
+            user=user, status=done, progress=0,
             start_date=_local(date(2023, 12, 28), 22), end_date=_local(nye, 23, 30),
         )
         BoardGame.objects.create(
@@ -271,7 +274,7 @@ class EagerDayBuildEquivalenceTests(TestCase):
         )
         self.assertFalse(minutes(self.late_night + timedelta(days=1)))
         for day in self.spanned_days:
-            self.assertEqual(expected_full[day]["activity"]["count"], 2, day)
+            self.assertEqual(expected_full[day]["activity"]["count"], 1, day)
             self.assertTrue(expected_full[day]["game"]["by_game"], day)
         self.assertFalse(minutes(date(2023, 12, 1)))
 

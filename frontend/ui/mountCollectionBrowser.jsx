@@ -1,3 +1,4 @@
+import { useMobileGridLayout } from './shelfWidth.web';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Pressable, Text, View } from 'react-native';
@@ -5,6 +6,7 @@ import { mountRoot } from '../settings/root';
 import { CollectionView } from '../pages/CollectionView';
 import { MediaCard } from './MediaCard.web';
 import { rootStyle } from './rootStyle.web';
+import { theme } from './theme';
 
 const canvas = document.createElement('canvas');
 canvas.width = canvas.height = 1;
@@ -37,7 +39,7 @@ function readPalette() {
     textMuted: color('--color-text-muted', '#a1a1aa'),
     accent: color('--color-accent', '#6366f1'),
     accentStrong: color('--color-accent-strong', '#4f46e5'),
-    accentContrast: '#ffffff',
+    accentContrast: theme.onAccentStrong,
     link: color('--color-link', '#818cf8'),
     danger: color('--color-danger', '#ef4444'),
     warning: '#f59e0b',
@@ -51,7 +53,7 @@ function readPalette() {
       textMuted: color('--color-text-muted', '#a1a1aa'),
       border: color('--color-surface-border', '#3f3f46'),
       link: color('--color-link', '#818cf8'),
-      star: '#facc15',
+      star: theme.star,
       chipBackground: 'rgba(24, 24, 27, 0.92)',
       chipText: '#ffffff',
       placeholder: color('--color-surface-strong', '#3f3f46'),
@@ -67,6 +69,7 @@ function assign(url) {
 }
 
 function Adapter({ host, props }) {
+  const mobileGridLayout = useMobileGridLayout();
   const [palette, setPalette] = useState(readPalette);
   const [model, setModel] = useState(() => props.model || props || { items: [] });
   const [loadingMore, setLoadingMore] = useState(false);
@@ -266,6 +269,7 @@ function Adapter({ host, props }) {
 
   return <>
     <CollectionView
+      mobileGridLayout={mobileGridLayout}
       title=""
       subtitle=""
       items={model.items || []}
@@ -295,7 +299,7 @@ function Adapter({ host, props }) {
         style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }} />
       <View
         ref={copyPanelRef}
-        accessibilityRole="dialog" accessibilityLabel={copyDialog.item.title} aria-modal
+        role="dialog" accessibilityLabel={copyDialog.item.title} aria-modal
         style={{
           width: '100%', maxWidth: 672, maxHeight: '100%', overflowY: 'auto',
           backgroundColor: palette.surface, borderRadius: 8,

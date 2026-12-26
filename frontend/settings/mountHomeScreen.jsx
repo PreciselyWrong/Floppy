@@ -1,30 +1,22 @@
 import React, { useRef, useState } from 'react';
 import { mountRoot } from './root';
 import { HomeScreenEditor } from './HomeScreenEditor';
+import { themePalette } from '../ui/themePalette';
 
 // Browser adapter for the shared Home screen editor: theme colours, the list and
 // filter-field requests, and the Django form post
 // that has always saved this page.
-const palette = {
-  surface: 'var(--color-surface)',
-  surfaceStrong: 'var(--color-surface-strong)',
-  surfaceMuted: 'var(--color-surface-muted)',
-  surfaceHover: 'var(--color-surface-hover)',
-  panel: 'var(--color-panel)',
+const palette = themePalette([
+  'surface', 'surfaceStrong', 'surfaceMuted', 'surfaceHover', 'panel', 'pageBackground', 'border', 'text',
+  'textSecondary', 'textMuted', 'editorBackground:sidebar', 'accent:link',
+], {
   rowBackground: 'var(--color-hover-dim)',
-  pageBackground: 'var(--color-page-bg)',
-  editorBackground: 'var(--color-sidebar)',
-  border: 'var(--color-surface-border)',
   strongBorder: 'var(--color-gray-600)',
   switchOff: 'var(--color-gray-600)',
-  text: 'var(--color-text)',
-  textSecondary: 'var(--color-text-secondary)',
-  textMuted: 'var(--color-text-muted)',
-  accent: 'var(--color-link)',
   sectionIcon: 'var(--color-slate-300)',
   trashIcon: 'var(--color-gray-400)',
   radius: 'var(--theme-radius)',
-};
+});
 
 async function getJson(url, params) {
   const response = await fetch(`${url}?${new URLSearchParams(params)}`, { credentials: 'same-origin' });
@@ -34,7 +26,8 @@ async function getJson(url, params) {
 
 function HomeScreen({ form, ...props }) {
   const [values, setValues] = useState(() => ({
-    sections: props.sections,
+    rows: props.rows,
+    mediaTypes: props.mediaTypes,
     showMediaTypeHeaders: props.showMediaTypeHeaders,
     mediaTypeChipsEnabled: props.mediaTypeChipsEnabled,
     mediaTypeChipStyle: props.mediaTypeChipStyle,
@@ -49,7 +42,7 @@ function HomeScreen({ form, ...props }) {
       const { filter_fields: fields = [] } = await getJson(props.filterFieldsUrl, { media_type: mediaType });
       setValues(current => ({
         ...current,
-        sections: current.sections.map(section => (section.media_type === mediaType ? { ...section, filter_fields: fields } : section)),
+        mediaTypes: (current.mediaTypes || []).map(entry => (entry.media_type === mediaType ? { ...entry, filter_fields: fields } : entry)),
       }));
     } catch {
       requested.current.delete(mediaType);
@@ -65,14 +58,14 @@ function HomeScreen({ form, ...props }) {
       form.appendChild(input);
     };
     form.querySelectorAll('input:not([name="csrfmiddlewaretoken"])').forEach(input => input.remove());
-    field('home_screen_sections', JSON.stringify(payload));
+    field('home_screen_sections', JSON.stringify({ rows: payload }));
     field('show_media_type_headers', submitted.showMediaTypeHeaders ? '1' : '0');
     field('home_media_type_chips_present', '1');
     field('home_media_type_chips_enabled', submitted.mediaTypeChipsEnabled ? '1' : '0');
     field('home_media_type_chip_style', submitted.mediaTypeChipStyle);
     if (submitted.staleDaysThreshold) field('home_stale_days_threshold', submitted.staleDaysThreshold);
-    submitted.sections.forEach(section => {
-      if (section.media_type_chip_color) field(`home_media_type_chip_color_${section.media_type}`, section.media_type_chip_color);
+    (submitted.mediaTypes || []).forEach(entry => {
+      if (entry.media_type_chip_color) field(`home_media_type_chip_color_${entry.media_type}`, entry.media_type_chip_color);
     });
     form.submit();
     // The page is navigating away; keep Save busy until it does.

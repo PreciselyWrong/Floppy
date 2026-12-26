@@ -24,19 +24,27 @@ API](#other-ways-to-get-history-in) instead.
 
 ## Connect
 
-1. In a private window, sign in to `https://www.youtube.com`.
-2. Right-click the page, choose **Inspect** and open **Network**. In Safari,
-   first turn on **Settings > Advanced > Show features for web developers**.
-3. With it open, type `youtube.com/feed/history` in the address bar. Clicking to
-   History inside YouTube does not make the request you need.
-4. Find the **Document** request called **history**.
-5. Right-click it, choose **Copy as cURL**, and paste it into
-   **Providers > YouTube > Connection**.
+1. Open a private window and sign in to `https://www.youtube.com` with the
+   channel you want to sync.
+2. Open **Network** in the browser’s developer tools. In Safari, first enable
+   **Settings > Advanced > Show features for web developers** if needed, then
+   choose **Develop > Show Web Inspector**. In Chrome, choose
+   **More Tools > Developer Tools**.
+3. With Network open, navigate to `https://www.youtube.com/feed/history` or
+   reload it. Filter for `youtubei` and select **XHR/Fetch** (called
+   **Fetch/XHR** in Chrome).
+4. Select a successful `youtubei/v1/guide` request, typically a POST. Check
+   its request headers locally for a `Cookie` header. If no guide request
+   appears, reload with Network open. The history **Document** may be served by
+   a service worker without cookies, so use the guide request.
+5. Right-click the guide request and choose **Copy as cURL** in Safari. In
+   Chrome, choose **Copy > Copy as cURL** (choose the bash version if offered).
+   Paste the full copy into the cURL field under **Providers > YouTube >
+   Connection**, then select **Connect YouTube**.
 6. Close the private window without signing out.
 
-No history request? Under **XHR/Fetch**, search `youtubei` and copy any request.
-The copy must contain a `Cookie` line (or `-b`); the `Cookie` value on its own
-also works. A link does not: it carries no sign-in.
+**Treat the copy like a password.** Keep it private and never attach it to an
+issue. The `Cookie` value on its own also works. A link carries no sign-in.
 
 Closing the window matters: YouTube renews the cookies of a session that stays
 open in a browser, which signs the copy out. Floppy saves the renewals YouTube
@@ -80,13 +88,33 @@ The history gives a day, never a time, so play times are estimates:
 
 A Takeout import replaces an estimate with the real time, unless a client has
 also reported that play.
+- A video of unknown length, such as a Short, is given a minute of room. That
+  is spacing only, not time watched.
+- Guessed times are then moved off other screens: movies, episodes, and video
+  plays with known times. Videos that would overlap go into the free time before
+  them, keeping their order, even before the previous sync, since YouTube can
+  list a watch late. Breaks under ten minutes are not filled. Podcasts are
+  avoided too while there is room; music is ignored.
+- Date-only entries (midnight or noon), episodes marked watched in bulk, and
+  games do not block anything. A play that cannot fit keeps its guessed time.
+- Every sync repeats this for today and yesterday, so a movie that arrives after
+  its videos still counts. For older days, preview and then apply:
+
+  ```bash
+  python src/manage.py fix_youtube_play_times <username> --since 2026-01-01
+  python src/manage.py fix_youtube_play_times <username> --since 2026-01-01 --apply
+  ```
+
+  Only times the sync guessed can move. Plays confirmed by a Takeout import or a
+  player keep theirs.
 
 ### Shorts
 
 Shorts are synced and given the tag **Shorts**. In the Videos library or a smart
-list, filter by that tag, or exclude it. They carry no length, channel or
-progress, so they add no watch time and show as In progress. Removing the tag
-from a Short keeps it off.
+list, filter by that tag, or exclude it. YouTube lists them without a length,
+channel or position, so they show as In progress. Home's In Progress shelf leaves
+Shorts out, because there is nothing to resume; the library still lists them.
+Removing the tag from a Short keeps it off.
 
 The history's Shorts evidence also classifies the shared video item (see
 `app.services.video_format`), so the library's Format filter can keep Shorts
@@ -104,7 +132,9 @@ move it. Floppy stores it as the play's position:
 - only for the video's newest day, because YouTube keeps one position per video;
 - never backwards;
 - never over a position a scrobbler reported;
-- and marks the video completed at 80%, as for any reported position.
+- and marks the video completed at 80%. A livestream, or a replay that reached
+  the end faster than it could have played, is not completed. Home's In Progress
+  shelf leaves such a visit out; the library still lists it.
 
 ### Duplicates
 
@@ -150,7 +180,8 @@ The Activity tab lists every run. No browser and no new dependency is involved.
 
 | Message | What to do |
 |---|---|
-| "That request carried no cookies" | Copy one of the two requests in [Connect](#connect), not another one |
+| "That cURL copy contains no Cookie header" | Select a request whose copy includes Cookie: or `-b`, as in [Connect](#connect) |
+| "Floppy couldn't read that cURL command" | Copy the full command again; do not edit or run it |
 | "No YouTube sign-in found in that" | The cookies are there but you are signed out in that window. Sign in, reload and copy again |
 | "A link doesn't carry your sign-in" | Copy the request as cURL, not its address |
 | "YouTube signed this session out" | Reconnect with a new copy from a private window |
@@ -165,11 +196,11 @@ The Activity tab lists every run. No browser and no new dependency is involved.
   credentials, manual.
 - **A client on each device:** `POST /api/v1/videos/youtube/<video id>/plays/`.
 
-Statistics uses a known video length, then the published runtime found by the
-background YouTube metadata lookup, then a reported position. Takeout does not
-include watch duration, so a published runtime is an estimate per play rather
-than proof of time watched. Videos without any timing add plays but no minutes;
-rankings and percentages become more complete as metadata is found. The lookup
+Statistics uses measured playback when available. Takeout does not include watch
+duration, so the shared estimator uses published runtime and surrounding
+evidence to estimate each play. A reported position can bound an estimate. A livestream replay reports a full bar however little of it was played, so its position counts only when the replay is 30 minutes or shorter.
+Videos without sufficient evidence add plays but no minutes. Rankings and
+percentages become more complete as metadata is found. The lookup
 continues in a single chain of bounded batches across all watched videos and
 pauses when YouTube rate-limits requests or repeated lookups fail. The scheduler
 recovers a lost chain after a pause or worker restart. Videos are processed by
@@ -214,10 +245,36 @@ discovered plays. Synthetic display timestamps never train the profile.
 Importers skip video-days recorded as deleted. A new direct playback report can
 track that day again.
 
-Elapsed playback takes priority over a reported position. A plausible published
-runtime counts when no later start cut it short and stronger evidence is absent. For extreme, active live or
-uncertain archived runtimes, use nearby evidence or leave time unknown when the
-evidence is insufficient. Shorts routes, player broadcast flags and an explicit
+Elapsed playback takes priority over a reported position. Everything else is an
+estimate, and History marks it with `~`. Statistics adds estimates into its
+totals. Each sync keeps a position that changed, with the time it was seen and
+the format the video had then. A play is estimated from the first of these that
+applies:
+
+- **Movement between syncs.** Movement slow enough to have been played counts in
+  full. A larger jump counts for no more than the time that passed. On a
+  livestream or its replay such a jump counts for nothing, because the bar can
+  sit at the live edge.
+- **The position already on the bar** when the video was first seen. After a
+  sustained watch on an earlier day only the new part counts. A single early
+  position the day before, such as an autoplay preview, takes nothing away.
+- **A livestream with no timing** counts as one swipe when it arrived in the same
+  sync as mostly Shorts. YouTube lists a day's Shorts apart from its other
+  videos, so list order cannot show that a stream came up between two of them.
+- **A bar at 10%** counts for at most 45 seconds. That is the lowest position
+  YouTube reports, so it says the video was opened, not that a tenth was played.
+- **A Short with no timing** counts for its length, up to 90 seconds. YouTube
+  never reports how far a Short got, so one swiped away early still counts in
+  full. While the length is still being looked up the time is unknown.
+- **A long replay with no timing** counts as a visit, not as the whole recording.
+- **The published runtime** of an ordinary video with no position or later start.
+
+None of this needs a Takeout import. The estimates come from the sync alone;
+Takeout's start times sharpen them when a viewer has imported some.
+
+A livestream watched for an hour and one passed in a second can look identical in
+the history. When nothing around it helps, its time stays unknown.
+Shorts routes, YouTube's live badge, player broadcast flags and an explicit
 broadcast end distinguish known content formats without an additional request.
 When the source does not identify the format, it stays unknown.
 
@@ -230,8 +287,8 @@ select potentially continuous intervals and useful sync windows, and the
 three-minute limit selects consecutive Short intervals. These are provisional
 until measured viewing and attested intervals can validate them on representative
 data. Elapsed observations and plausible extended watches can exceed them.
-The sync window and the estimated daily capacity are shared across uncertain
-plays. Measured playback and ordinary viewing are reserved first. Credible
+The sync window and the estimated daily capacity constrain uncertain plays.
+Unused time can be idle. Measured playback and ordinary viewing are reserved first. Credible
 Movie and Episode playback intervals can provide a probable interruption for
 uncertain YouTube viewing. Audio and other media do not train the profile.
 

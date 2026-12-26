@@ -28,6 +28,30 @@ test('the Last Watched preset shows each watched episode', () => {
   assert.deepEqual(row.filters.media_subviews, { tv: 'episodes' });
 });
 
+test('the Not Yet Rated preset is a completed, unrated, last-watched library row', () => {
+  const row = newRow(all, 'not_yet_rated', 'c', { notYetRated: 'Not Yet Rated' });
+  assert.equal(row.row_type, 'library_query');
+  assert.equal(row.custom_title, 'Not Yet Rated');
+  assert.deepEqual([row.sort_by, row.direction], ['end_date', 'desc']);
+  assert.deepEqual(row.filters.media_types, ['movie', 'tv']);
+  assert.deepEqual(row.filters.media_subviews, { tv: 'seasons' });
+  assert.deepEqual(row.filters.status, ['Completed']);
+  assert.equal(row.filters.rating, 'not_rated');
+  assert.equal(row.filters.progress, 'all');
+  // It saves as the ordinary editable row it is.
+  const [saved] = savePayload([row]);
+  assert.equal(saved.row_type, 'library_query');
+  assert.equal(saved.custom_title, 'Not Yet Rated');
+  assert.deepEqual(saved.filters, row.filters);
+});
+
+test('the Not Yet Rated preset respects the enabled media types', () => {
+  const section = { ...all, available_media_types: ['movie', 'music'] };
+  const row = newRow(section, 'not_yet_rated', 'd', { notYetRated: 'Not Yet Rated' });
+  assert.deepEqual(row.filters.media_types, ['movie']);
+  assert.equal(row.filters.media_subviews, undefined);
+});
+
 test('a display level also selects its media type and keeps the menu open', () => {
   const row = { filters: { media_types: ['movie'] } };
   assert.equal(applyFilter(row, 'media_subview:music', 'albums'), false);
@@ -118,10 +142,26 @@ test('clearing every filter keeps the media selection and display levels', () =>
 });
 
 test('only Up Next rows save the caught-up choice', () => {
-  const [section] = savePayload([{ media_type: 'tv', rows: [
-    { row_type: 'up_next', hide_caught_up: true }, { row_type: 'library_query', hide_caught_up: true },
-  ] }]);
-  assert.deepEqual(section.rows.map(row => row.hide_caught_up), [true, false]);
+  const rows = savePayload([
+    { media_type: 'tv', row_type: 'up_next', hide_caught_up: true },
+    { media_type: 'movie', row_type: 'library_query', hide_caught_up: true },
+  ]);
+  assert.deepEqual(rows.map(row => row.hide_caught_up), [true, false]);
+});
+
+test('the save payload is the flat row list in order, each row with its media type', () => {
+  const rows = savePayload([
+    { media_type: 'movie', row_type: 'library_query', sort_by: 'title', direction: 'asc' },
+    { media_type: 'tv', row_type: 'up_next', sort_by: 'episode_feed', direction: 'asc' },
+    { media_type: 'movie', row_type: 'custom_list', custom_list_id: 7, sort_by: 'title', direction: 'asc' },
+  ]);
+  assert.deepEqual(rows.map(row => row.media_type), ['movie', 'tv', 'movie']);
+  assert.equal(rows[2].custom_list_id, 7);
+});
+
+test('a new row carries the media type it was created for', () => {
+  const row = newRow(all, 'library_query', 'b', {});
+  assert.equal(row.media_type, 'all');
 });
 
 // Fork rows: shelves, Activity Journal, History and Pinned Up Next.
@@ -159,15 +199,13 @@ test('journal, history and pinned rows are recent-only and keep their names', ()
   assert.equal(autoTitle(mixed, { row_type: 'pinned_up_next' }, forkCopy), 'Pinned Up Next');
 });
 
-test('one journal or history per section, one pinned row for the whole Home', () => {
-  const tv = { media_type: 'tv', rows: [{ row_type: 'watch_history' }] };
-  const anime = { media_type: 'anime', rows: [{ row_type: 'pinned_up_next' }] };
-  const sections = [tv, anime];
-  assert.equal(canAddRow(sections, tv, 'watch_history'), false);
-  assert.equal(canAddRow(sections, anime, 'watch_history'), true);
-  assert.equal(canAddRow(sections, tv, 'history'), true);
-  assert.equal(canAddRow(sections, tv, 'pinned_up_next'), false);
-  assert.equal(canAddRow(sections, tv, 'shelf_stale'), true);
+test('one journal or history per media type, one pinned row for the whole Home', () => {
+  const rows = [{ media_type: 'tv', row_type: 'watch_history' }, { media_type: 'anime', row_type: 'pinned_up_next' }];
+  assert.equal(canAddRow(rows, 'tv', 'watch_history'), false);
+  assert.equal(canAddRow(rows, 'anime', 'watch_history'), true);
+  assert.equal(canAddRow(rows, 'tv', 'history'), true);
+  assert.equal(canAddRow(rows, 'tv', 'pinned_up_next'), false);
+  assert.equal(canAddRow(rows, 'tv', 'shelf_stale'), true);
 });
 
 test('only an In Progress row that can hold episodes offers the episode link', () => {
@@ -181,9 +219,10 @@ test('only an In Progress row that can hold episodes offers the episode link', (
 });
 
 test('saving keeps a disabled row disabled and the episode link choice', () => {
-  const [section] = savePayload([{ media_type: 'tv', rows: [
-    { row_type: 'library_query', enabled: false, open_last_episode: false }, { row_type: 'library_query' },
-  ] }]);
-  assert.deepEqual(section.rows.map(row => [row.enabled, row.open_last_episode]), [[false, false], [true, true]]);
+  const saved = savePayload([
+    { media_type: 'tv', row_type: 'library_query', enabled: false, open_last_episode: false },
+    { media_type: 'tv', row_type: 'library_query' },
+  ]);
+  assert.deepEqual(saved.map(row => [row.enabled, row.open_last_episode]), [[false, false], [true, true]]);
   assert.equal(newRow({ media_type: 'tv', rows: [] }, 'library_query', 'a', forkCopy).open_last_episode, true);
 });

@@ -10,6 +10,7 @@ from django.utils.dateparse import parse_date
 from django.utils.timezone import localdate
 from rest_framework.response import Response
 
+from app import custom_metadata
 from app.helpers import parse_completion_datetime, progress_activity
 from app.models import (
     TV,
@@ -25,6 +26,7 @@ from app.models import (
     Manga,
     MediaTypes,
     Movie,
+    ReviewVisibility,
     Season,
 )
 from app.services.episode_coordinates import (
@@ -95,10 +97,10 @@ def resolve_episode_coordinate_for_request(
 
 MEDIA_MODIFIABLE_FIELDS = {
     MediaTypes.MOVIE.value: {
-        "score", "status", "start_date", "end_date", "notes", "entry_source",
+        "score", "status", "start_date", "end_date", "notes", "entry_source", "review_visibility", "review_contains_spoilers",
     },
-    MediaTypes.TV.value: {"score", "status", "notes", "entry_source"},
-    MediaTypes.SEASON.value: {"score", "status", "notes", "entry_source"},
+    MediaTypes.TV.value: {"score", "status", "notes", "entry_source", "review_visibility", "review_contains_spoilers"},
+    MediaTypes.SEASON.value: {"score", "status", "notes", "entry_source", "review_visibility", "review_contains_spoilers"},
     MediaTypes.EPISODE.value: {"end_date", "entry_source"},
     MediaTypes.ANIME.value: {
         "score",
@@ -108,15 +110,20 @@ MEDIA_MODIFIABLE_FIELDS = {
         "end_date",
         "notes",
         "entry_source",
+        "review_visibility",
+        "review_contains_spoilers",
     },
     MediaTypes.MANGA.value: {
         "score",
         "status",
         "progress",
+        "progress_volumes",
         "start_date",
         "end_date",
         "notes",
         "entry_source",
+        "review_visibility",
+        "review_contains_spoilers",
     },
     MediaTypes.GAME.value: {
         "score",
@@ -126,6 +133,8 @@ MEDIA_MODIFIABLE_FIELDS = {
         "end_date",
         "notes",
         "entry_source",
+        "review_visibility",
+        "review_contains_spoilers",
     },
     MediaTypes.BOOK.value: {
         "score",
@@ -135,6 +144,8 @@ MEDIA_MODIFIABLE_FIELDS = {
         "end_date",
         "notes",
         "entry_source",
+        "review_visibility",
+        "review_contains_spoilers",
     },
     MediaTypes.COMIC.value: {
         "score",
@@ -144,6 +155,8 @@ MEDIA_MODIFIABLE_FIELDS = {
         "end_date",
         "notes",
         "entry_source",
+        "review_visibility",
+        "review_contains_spoilers",
     },
     MediaTypes.BOARDGAME.value: {
         "score",
@@ -153,6 +166,8 @@ MEDIA_MODIFIABLE_FIELDS = {
         "end_date",
         "notes",
         "entry_source",
+        "review_visibility",
+        "review_contains_spoilers",
     },
 }
 
@@ -364,7 +379,7 @@ def fetch_media_list(user, media_type, status, sort_filter, search):
             except Exception:
                 return []
         if search:
-            qs = qs.filter(item__title__icontains=search)
+            qs = qs.filter(item__title__folded__contains=search)
         return qs
 
     return list(
@@ -602,7 +617,7 @@ def paginate_list_items(request, user, user_list):
 
     search_query = request.GET.get("search", "")
     if search_query:
-        items = items.filter(title__icontains=search_query)
+        items = items.filter(title__folded__contains=search_query)
 
     # FORK: server-side media type filter for native list pages.
     media_type_filter = request.GET.get("media_type", "")
@@ -882,6 +897,26 @@ def _validate_status(filtered_body):
     return filtered_body, None
 
 
+def _validate_progress_volumes(filtered_body):
+    """Validate the manga-only volume counter: integer >= 0, or null to clear."""
+    value = filtered_body["progress_volumes"]
+    if value in (None, ""):
+        filtered_body["progress_volumes"] = None
+        return filtered_body, None
+    if isinstance(value, bool):
+        return filtered_body, "Invalid progress_volumes value."
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return filtered_body, "Invalid progress_volumes value."
+    if isinstance(value, (float, Decimal)) and value != number:
+        return filtered_body, "Invalid progress_volumes value."
+    if number < 0:
+        return filtered_body, "Invalid progress_volumes value."
+    filtered_body["progress_volumes"] = number
+    return filtered_body, None
+
+
 def _validate_dates(filtered_body):
     """Validate and convert date fields."""
     if "start_date" in filtered_body:
@@ -911,7 +946,12 @@ def apply_image_url(item, image_url):
     """Set an item's image from a client-supplied URL, if it changed."""
     if image_url and item.image != image_url:
         item.image = image_url
-        item.save(update_fields=["image"])
+        item.save(
+            update_fields=[
+                "image",
+                *custom_metadata.follow_chosen_image(item, image_url),
+            ]
+        )
 
 
 def validate_body(body, media_type):
@@ -935,6 +975,15 @@ def validate_body(body, media_type):
             filtered_body, error = _validate_status(filtered_body)
             if error:
                 return filtered_body, error
+
+    if "progress_volumes" in filtered_body:
+        filtered_body, error = _validate_progress_volumes(filtered_body)
+        if error:
+            return filtered_body, error
+    if "review_visibility" in filtered_body and (
+        filtered_body["review_visibility"] not in ReviewVisibility.values
+    ):
+        return filtered_body, "Invalid review_visibility."
 
     filtered_body, error = _validate_dates(filtered_body)
     if error:

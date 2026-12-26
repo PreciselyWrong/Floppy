@@ -2,9 +2,11 @@ import { mergeSummary } from '../../../frontend/ui/statisticsSummaryMerge.mjs';
 
 const OVERVIEW_PATH = '/api/v1/statistics/overview/';
 const REFRESH_PATH = '/api/v1/statistics/refresh/';
+const EXPORT_PATH = '/api/v1/statistics/export/';
 
 const PREFERENCES_PATH = '/api/v1/statistics/preferences/';
 const TALENT_PATH = '/api/v1/statistics/talent/';
+const STREAK_RANKINGS_PATH = '/api/v1/statistics/streak-rankings/';
 const FEATURED_PERSON_PATH = '/api/v1/statistics/featured-person/';
 
 const READABLE_TYPES = {
@@ -172,9 +174,16 @@ function summaryModel(row, mediaType, comparison = {}) {
     mostActiveDayLabel: row?.most_active_day || '',
     mostActiveDayPercentage: Math.round(numberValue(row?.most_active_day_percentage)),
     currentStreak: numberValue(row?.current_streak),
+    currentStreakStart: row?.current_streak_start || '',
+    currentStreakEnd: row?.current_streak_end || '',
     longestStreak: numberValue(row?.longest_streak),
     longestStreakStart: start,
+    longestStreakEnd: end,
     longestStreakDates: start && end ? (start === end ? start : `${start} - ${end}`) : '',
+    latestActivity: row?.latest_activity || '',
+    activeDayCount: numberValue(row?.active_day_count),
+    streakLive: Boolean(row?.streak_live),
+    streakRangeEndDay: row?.streak_range_end_day ?? null,
     typeLabel: TYPE_LABELS[mediaType] || 'titles',
     typeFlavor: TYPE_FLAVORS[mediaType] || 'stories, ideas, and worlds',
     comparison,
@@ -183,6 +192,8 @@ function summaryModel(row, mediaType, comparison = {}) {
     weekdayMinutes: row?.weekday_minutes || [],
     activeRuns: row?.active_runs || [],
     streakEndDay: row?.streak_end_day,
+    streakRangeEndDay: row?.streak_range_end_day,
+    streakLive: Boolean(row?.streak_live),
   };
 }
 
@@ -433,7 +444,15 @@ export function statisticsModelFromPayload(payload, selectedTypes = [], options 
     highlights: highlightsFromCards(activeHighlights),
     highlightGoals: payload?.highlightGoals || {},
     rankings: stats.rankings || {},
-    charts: chartFamily(stats, mediaType, colors),
+    mediaStory: stats.media_story || {},
+    // Every type's own charts, so the activity row can combine a multi-type
+    // filter the way the web does.
+    activity: {
+      all: chartFamily(stats, null, colors),
+      types: Object.fromEntries(Object.keys(summaryStats).filter(type => type !== 'all')
+        .map(type => [type, chartFamily(stats, type, colors)])),
+      dailyHours: stats.daily_hours_by_media_type || {},
+    },
     comparison: comparisonModel(payload?.comparison, colors),
     overviews: overviewItems,
     talent: talentFromTopTalent(stats.top_talent, {
@@ -471,11 +490,26 @@ export function createRemoteStatisticsActions(request) {
   return {
     mode: 'server',
     // With no range the server answers with the account's default range.
+    // lean leaves each streak type's ranked rows out (tens of megabytes on a long
+    // video or music history); loadStreakRankings reads them when a type is opened.
     loadModel(range = {}) {
-      return request(OVERVIEW_PATH + queryString(rangeQuery(range)));
+      return request(OVERVIEW_PATH + queryString({ ...rangeQuery(range), lean: 1 }));
+    },
+    loadStreakRankings(range = {}, kind) {
+      return request(STREAK_RANKINGS_PATH + queryString({ ...rangeQuery(range), kind }));
     },
     loadTalent(range = {}) {
       return request(TALENT_PATH + queryString(rangeQuery(range)));
+    },
+    // The finished text or CSV document for the range and media filter on screen.
+    loadExport({ rangeName, startDate, endDate, mediaTypes = [], format = 'text' } = {}) {
+      return request(EXPORT_PATH + queryString({
+        range_name: rangeName,
+        start_date: rangeName ? undefined : startDate,
+        end_date: rangeName ? undefined : endDate,
+        media_type: mediaTypes.join(','),
+        format,
+      }));
     },
     loadPreferences() {
       return request(PREFERENCES_PATH);
@@ -491,6 +525,9 @@ export function createRemoteStatisticsActions(request) {
     },
     saveDefaultRange({ rangeName }) {
       return patchPreferences({ default_range: rangeName });
+    },
+    saveActivityChoice({ key, value }) {
+      return patchPreferences({ [key]: value });
     },
     saveTopTalentSort({ sortBy }) {
       return patchPreferences({ top_talent_sort_by: sortBy });
@@ -535,10 +572,12 @@ export function createLocalStatisticsActions(reason) {
     reason,
     loadModel: async () => null,
     loadTalent: async () => null,
+    loadExport: async () => null,
     loadPreferences: async () => null,
     saveMediaTypes: async () => ({ local: true }),
     saveCompareMode: async () => ({ local: true }),
     saveDefaultRange: async () => ({ local: true }),
+    saveActivityChoice: async () => ({ local: true }),
     saveTopTalentSort: async () => ({ local: true }),
     selectFeaturedPerson: async () => ({ local: true }),
     requestRefresh: async () => ({ local: true, reason }),

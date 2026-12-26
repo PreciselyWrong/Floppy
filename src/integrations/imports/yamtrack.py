@@ -1,7 +1,9 @@
 import datetime
+import gzip
 import json
 import logging
 from collections import defaultdict
+from contextlib import suppress
 from csv import DictReader
 from decimal import Decimal, InvalidOperation
 from io import TextIOWrapper
@@ -10,10 +12,11 @@ from billiard.exceptions import SoftTimeLimitExceeded
 from django.apps import apps
 from django.conf import settings
 from django.db import IntegrityError
+from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 import app
-from app import config
+from app import config, favorites
 from app import forms as app_forms
 from app.collection_field_import import (
     ImportColumn,
@@ -52,6 +55,7 @@ logger = logging.getLogger(__name__)
 
 YAMTRACK_IMPORT_BATCH_SIZE = 500
 MAX_PROVIDER_EPISODE_ID_LENGTH = app.models.Item._meta.get_field("provider_episode_id").max_length
+GZIP_MAGIC = b"\x1f\x8b"
 _MEDIA_IMPORT_TYPES = (
     *MediaTypes.values,
     "music_artist",
@@ -103,6 +107,17 @@ def _parse_tags(value):
     except json.JSONDecodeError:
         pass
     return [tag.strip() for tag in str(value).split(",") if tag.strip()]
+
+
+def _backup_datetime(value):
+    """Return an exported timestamp as an aware datetime, or None if unusable."""
+    try:
+        parsed = parse_datetime(value or "")
+    except ValueError:  # well formed but impossible, such as month 13
+        return None
+    if parsed is not None and timezone.is_naive(parsed):
+        return timezone.make_aware(parsed)
+    return parsed
 
 
 def _parse_json_dict(value):
@@ -401,18 +416,31 @@ class YamtrackImporter:
         return imported_counts, deduplicated_messages
 
     def _iter_rows(self):
-        """Yield CSV rows from the seekable staged file without materializing it."""
+        """Yield CSV rows from the seekable staged file without materializing it.
+
+        Scheduled backups are gzip-compressed, so the gzip signature is
+        detected here rather than trusting the upload's filename. Older plain
+        CSV backups keep importing unchanged.
+        """
         self.file.seek(0)
-        text_file = TextIOWrapper(self.file, encoding="utf-8", newline="")
+        compressed = self.file.read(2) == GZIP_MAGIC
+        self.file.seek(0)
+        stream = (
+            gzip.GzipFile(fileobj=self.file, mode="rb") if compressed else self.file
+        )
+        text_file = TextIOWrapper(stream, encoding="utf-8", newline="")
         try:
             yield from DictReader(text_file)
-        except UnicodeDecodeError as error:
-            msg = "Invalid file format. Please upload a CSV file."
+        except (UnicodeDecodeError, EOFError, OSError) as error:
+            msg = "Invalid file format. Please upload a CSV or gzip-compressed CSV file."
             raise MediaImportError(msg) from error
         finally:
             # The task owns the binary file and closes it after the importer;
             # detach here so a wrapper created for a pass does not close it.
-            text_file.detach()
+            stream = text_file.detach()
+            if compressed:
+                with suppress(OSError):
+                    stream.close()
 
     def _process_phase(self, phase):
         """Process one dependency-safe row phase from the staged CSV."""
@@ -601,6 +629,7 @@ class YamtrackImporter:
                 backfill_completed=False,
             ),
         )
+        self._restore_backup_dates(batch)
         # existing_media/existing_children are intentionally left as the
         # pre-import snapshot from __init__ and not updated with what this
         # loop just created: a repeat watch of an already-tracked item is a
@@ -618,6 +647,29 @@ class YamtrackImporter:
                     if media.status == Status.COMPLETED.value and media.pk:
                         self.completed_season_ids.add(media.pk)
         self.bulk_media.clear()
+
+    def _restore_backup_dates(self, batch):
+        """Put the backup's dates back on the rows this flush inserted.
+
+        The insert stamps "now" over both fields, so they are written after it.
+        ``batch`` holds only new rows: ones already tracked keep their dates.
+        """
+        for media_type, media_list in batch.items():
+            by_fields = defaultdict(list)
+            for media in media_list:
+                dates = getattr(media, "_backup_dates", None)
+                if not media.pk or not dates:
+                    continue
+                for field, value in dates.items():
+                    setattr(media, field, value)
+                by_fields[tuple(dates)].append(media)
+            model = apps.get_model("app", media_type)
+            for fields, rows in by_fields.items():
+                model._base_manager.bulk_update(
+                    rows,
+                    fields,
+                    batch_size=YAMTRACK_IMPORT_BATCH_SIZE,
+                )
 
     def _cleanup_pending_overwrite(self):
         """Delete old overwrite rows before persisting their replacements."""
@@ -785,6 +837,8 @@ class YamtrackImporter:
         # or every repeat watch after the first collapses into it.
         progressed_at = row.get("progressed_at") or row.get("end_date")
         watch_instance = parse_datetime(progressed_at) if progressed_at else None
+        if watch_instance is not None and timezone.is_naive(watch_instance):
+            watch_instance = timezone.make_aware(watch_instance)
         if watch_instance is None:
             watch_instance = progressed_at
         portable_tracker = (
@@ -945,6 +999,19 @@ class YamtrackImporter:
             # A cleared rating keeps its time too, so the removal survives.
             if scored_at:
                 form.instance.scored_at = scored_at
+            dates = {
+                "created_at": _backup_datetime(row.get("created_at")),
+                # Without a Last Played column the watch date is the best record.
+                "progressed_at": watch_instance
+                if isinstance(watch_instance, datetime.datetime)
+                else None,
+            }
+            concrete = {field.name for field in form.instance._meta.concrete_fields}
+            form.instance._backup_dates = {
+                field: value
+                for field, value in dates.items()
+                if value and field in concrete
+            }
             self.bulk_media[media_type].append(form.instance)
         else:
             error_msg = f"{row['title']} ({media_type}): {form.errors.as_json()}"
@@ -1407,8 +1474,19 @@ class YamtrackImporter:
 
     def _apply_item_tags(self, item, raw_tags):
         """Get-or-create Tag/ItemTag rows for this item from the CSV item_tags column."""
-        for raw_name in _parse_tags(raw_tags):
-            name = raw_name.strip()
+        for raw_tag in _parse_tags(raw_tags):
+            if isinstance(raw_tag, dict):
+                # The reserved Favorites tag: restore the user's own one, not a
+                # tag that merely shares its display name.
+                if raw_tag.get("kind") == Tag.Kind.FAVORITES:
+                    ItemTag.objects.get_or_create(
+                        tag=favorites.ensure_favorite_tag(self.user),
+                        item=item,
+                    )
+                    continue
+                name = str(raw_tag.get("name") or "").strip()
+            else:
+                name = str(raw_tag).strip()
             if not name:
                 continue
             tag = Tag.objects.filter(user=self.user, name__iexact=name).first()
@@ -1808,6 +1886,12 @@ class YamtrackImporter:
             musicbrainz_release_group_id=release_group_id,
         )
 
+    def _restore_tracker_date_added(self, tracker, row):
+        """Put the backup's Date Added back on a followed artist or album."""
+        created_at = _backup_datetime(row.get("created_at"))
+        if created_at:
+            type(tracker).objects.filter(pk=tracker.pk).update(created_at=created_at)
+
     def _process_music_artist_row(self, row):
         """Process a music_artist tracker row from the CSV."""
         musicbrainz_id = (row.get("media_id") or "").strip()
@@ -1848,17 +1932,20 @@ class YamtrackImporter:
         }
 
         if self.mode == "overwrite":
-            ArtistTracker.objects.update_or_create(
+            tracker, _ = ArtistTracker.objects.update_or_create(
                 user=self.user,
                 artist=artist,
                 defaults=tracker_defaults,
             )
+            self._restore_tracker_date_added(tracker, row)
         else:
-            ArtistTracker.objects.get_or_create(
+            tracker, created = ArtistTracker.objects.get_or_create(
                 user=self.user,
                 artist=artist,
                 defaults=tracker_defaults,
             )
+            if created:
+                self._restore_tracker_date_added(tracker, row)
 
         self.music_tracker_counts["music_artist"] += 1
 
@@ -1904,16 +1991,19 @@ class YamtrackImporter:
         }
 
         if self.mode == "overwrite":
-            AlbumTracker.objects.update_or_create(
+            tracker, _ = AlbumTracker.objects.update_or_create(
                 user=self.user,
                 album=album,
                 defaults=tracker_defaults,
             )
+            self._restore_tracker_date_added(tracker, row)
         else:
-            AlbumTracker.objects.get_or_create(
+            tracker, created = AlbumTracker.objects.get_or_create(
                 user=self.user,
                 album=album,
                 defaults=tracker_defaults,
             )
+            if created:
+                self._restore_tracker_date_added(tracker, row)
 
         self.music_tracker_counts["music_album"] += 1

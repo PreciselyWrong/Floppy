@@ -82,8 +82,12 @@ from app.models import (
 from app.models.episode_runtimes import build_season_runtime_index
 from app.providers import rottentomatoes, services, tmdb
 from app.public_reviews import ReviewTarget, providers_for_target
+from app.services import media_associations as association_service
 from app.services import metadata_resolution, opencritic_scores
-from app.services.metadata_fallback import stored_metadata_fallback
+from app.services.metadata_fallback import (
+    stored_metadata_fallback,
+    with_stored_book_details,
+)
 from app.services.metadata_fields import (
     apply_carousel_fields,
     apply_detail_selection,
@@ -158,6 +162,12 @@ def _enrich_comic_issues(issues, user, source):
         media_id = str(entry["media_id"])
         entry["history"] = history_by_media_id.get(media_id, [])
         entry["item"] = item_by_media_id.get(media_id)
+        if entry["item"] is not None:
+            # An issue title edited on top of the provider display wins over
+            # the provider's missing placeholder name in this list.
+            edited = custom_metadata.edited_title(entry["item"])
+            if edited:
+                entry["title"] = edited
         enriched.append(entry)
     return enriched
 
@@ -391,6 +401,51 @@ def _detail_skeleton_heights(
     desktop = max(sidebar(False), main(False)) + promoted
     mobile = sidebar(True) + 24 + main(True) + (promoted if media_type in ("movie", "tv", "anime") else 0)
     return {"desktop": desktop, "mobile": mobile}
+
+
+def resolve_current_instance(user, media_id, media_type, source, item_id=None):
+    """Resolve the tracked rows and the score-bearing instance for a detail page.
+
+    Rows are ordered like the media list, and the latest rating is aggregated
+    onto the first row so the displayed score matches the media list. Shared
+    with the detail score poller, which must compare and re-render exactly
+    what the page shows.
+    """
+    user_medias = list(
+        BasicMedia.objects.filter_media_prefetch(
+            user,
+            media_id,
+            media_type,
+            source,
+            item_id=item_id,
+        ),
+    )
+    if user_medias:
+        user_medias.sort(key=helpers.current_entry_key, reverse=True)
+    current_instance = user_medias[0] if user_medias else None
+
+    # Apply the same rating aggregation logic as in the media list
+    if current_instance is not None and len(user_medias) > 1:
+        latest_rating = None
+        latest_activity = None
+
+        for user_media in user_medias:
+            if user_media.score is not None:
+                if user_media.end_date:
+                    entry_activity = user_media.end_date
+                elif user_media.progressed_at:
+                    entry_activity = user_media.progressed_at
+                else:
+                    entry_activity = user_media.created_at
+
+                if latest_activity is None or entry_activity > latest_activity:
+                    latest_activity = entry_activity
+                    latest_rating = user_media.score
+
+        if latest_rating is not None:
+            current_instance.score = latest_rating
+
+    return user_medias, current_instance
 
 
 @login_not_required
@@ -768,109 +823,11 @@ def media_details(
                 # Get all Podcast entries for this episode to aggregate history
                 all_podcasts = podcasts_by_episode.get(episode_obj.id, [])
 
-                # Create a wrapper object that aggregates history from all podcast entries
                 if all_podcasts:
-                    # Aggregate all history records from all podcast entries
-                    # Only include history records with end_date (completed plays)
-                    all_history = []
-                    for podcast in all_podcasts:
-                        # Only include history records with end_date (completed plays)
-                        all_history.extend(history_by_podcast_id.get(podcast.id, []))
-
-                    # Sort by end_date descending (most recent first) for display
-                    all_history.sort(
-                        key=lambda x: (
-                            x.end_date
-                            or timezone.datetime.min.replace(tzinfo=timezone.utc)
-                        ),
-                        reverse=True,
-                    )
-
-                    class PodcastHistoryWrapper:
-                        """Wrapper to aggregate history from multiple Podcast entries."""
-
-                        def __init__(self, podcasts, item, history_list):
-                            self.item = item
-                            self.id = podcasts[0].id if podcasts else 0
-                            self._podcasts = podcasts
-                            self._history_list = history_list
-                            in_progress_entry = next(
-                                (entry for entry in podcasts if not entry.end_date),
-                                None,
-                            )
-                            self.in_progress_instance_id = (
-                                in_progress_entry.id if in_progress_entry else None
-                            )
-
-                        @property
-                        def completed_play_count(self):
-                            """Return count of completed plays (history records with end_date)."""
-                            # Since we already filtered all_history to only include records with end_date,
-                            # we can just count the length of the filtered history_list
-                            return len(self._history_list)
-
-                        @property
-                        def has_in_progress_entry(self):
-                            return bool(self.in_progress_instance_id)
-
-                        @property
-                        def history(self):
-                            """Return a queryset-like object that aggregates all history."""
-
-                            class HistoryProxy:
-                                def __init__(self, history_list):
-                                    self._history = history_list
-
-                                def all(self):
-                                    return self._history
-
-                                def count(self):
-                                    return len(self._history)
-
-                                def filter(self, **kwargs):
-                                    # Simple filtering for history_user
-                                    if "history_user" in kwargs:
-                                        user = kwargs["history_user"]
-                                        filtered = [
-                                            h
-                                            for h in self._history
-                                            if getattr(h, "history_user", None) == user
-                                            or getattr(h, "history_user", None) is None
-                                        ]
-                                        return HistoryProxy(filtered)
-                                    return self
-
-                                def order_by(self, order):
-                                    # Re-sort based on order string (e.g., 'end_date' or '-end_date')
-                                    if order == "end_date":
-                                        sorted_list = sorted(
-                                            self._history,
-                                            key=lambda x: (
-                                                x.end_date
-                                                or timezone.datetime.min.replace(
-                                                    tzinfo=timezone.utc
-                                                )
-                                            ),
-                                        )
-                                    elif order == "-end_date":
-                                        sorted_list = sorted(
-                                            self._history,
-                                            key=lambda x: (
-                                                x.end_date
-                                                or timezone.datetime.min.replace(
-                                                    tzinfo=timezone.utc
-                                                )
-                                            ),
-                                            reverse=True,
-                                        )
-                                    else:
-                                        sorted_list = self._history
-                                    return HistoryProxy(sorted_list)
-
-                            return HistoryProxy(self._history_list)
-
-                    podcast_wrapper = PodcastHistoryWrapper(
-                        all_podcasts, enriched["item"], all_history
+                    podcast_wrapper = podcast_views.podcast_history_wrapper(
+                        all_podcasts,
+                        enriched["item"],
+                        history_by_podcast_id,
                     )
                 else:
                     podcast_wrapper = _DummyPodcastWrapper(enriched["item"])
@@ -1183,6 +1140,7 @@ def media_details(
         if isinstance(media_metadata, dict):
             media_metadata.update(Item.title_fields_from_metadata(media_metadata))
 
+    media_metadata = with_stored_book_details(media_metadata, detail_item)
     identity_media_metadata = media_metadata
     rt_metadata = media_metadata
 
@@ -1639,6 +1597,15 @@ def media_details(
     ):
         media_metadata["image"] = detail_item.image
 
+    # Locked fields show on every render, including the first one that
+    # never resolves providers. A viewer's private values still win below.
+    if detail_item and isinstance(media_metadata, dict) and (
+        custom_metadata.locked_fields(detail_item)
+        and not custom_metadata.uses_custom_display(detail_item, request.user)
+    ):
+        media_metadata = custom_metadata.build_provider_overlay_metadata(
+            media_metadata, detail_item
+        )
     media_metadata = apply_detail_selection(request, media_metadata, field_selection)
 
     # For TV shows and grouped anime, enrich season cards from season-detail metadata.
@@ -1710,18 +1677,13 @@ def media_details(
         user_medias = []
         current_instance = None
     else:
-        user_medias = list(
-            BasicMedia.objects.filter_media_prefetch(
-                request.user,
-                media_id,
-                media_type,
-                source,
-                item_id=addressed_item.pk if addressed_item else None,
-            ),
+        user_medias, current_instance = resolve_current_instance(
+            request.user,
+            media_id,
+            media_type,
+            source,
+            item_id=addressed_item.pk if addressed_item else None,
         )
-        if user_medias:
-            user_medias.sort(key=helpers.current_entry_key, reverse=True)
-        current_instance = user_medias[0] if user_medias else None
 
     if current_instance is not None:
         _best_effort_detail_followup(
@@ -1768,27 +1730,6 @@ def media_details(
                     details.update(ordered_details)
                 else:
                     details["total_runtime"] = total_runtime_display
-
-    # Apply the same rating aggregation logic as in the media list
-    if user_medias and len(user_medias) > 1:
-        latest_rating = None
-        latest_activity = None
-
-        for user_media in user_medias:
-            if user_media.score is not None:
-                if user_media.end_date:
-                    entry_activity = user_media.end_date
-                elif user_media.progressed_at:
-                    entry_activity = user_media.progressed_at
-                else:
-                    entry_activity = user_media.created_at
-
-                if latest_activity is None or entry_activity > latest_activity:
-                    latest_activity = entry_activity
-                    latest_rating = user_media.score
-
-        if latest_rating is not None:
-            current_instance.score = latest_rating
 
     if (
         render_secondary_only
@@ -2305,6 +2246,13 @@ def media_details(
         media_id,
         secondary=render_secondary_only,
     )
+    from app.detail_secondary_props import game_group_links
+
+    _game_groups = (
+        game_group_links(detail_item, media_metadata, source=source)
+        if media_type == MediaTypes.GAME.value and isinstance(media_metadata, dict)
+        else {"franchise": [], "collection": []}
+    )
     context = {
         "user": request.user,
         "media": media_metadata,
@@ -2320,6 +2268,8 @@ def media_details(
         ),
         "author_detail_keys": author_detail_keys,
         "studios_linked": studios_linked,
+        "franchises_linked": _game_groups["franchise"],
+        "collections_linked": _game_groups["collection"],
         "studio_detail_keys": studio_detail_keys,
         "user_medias": user_medias,
         "current_instance": current_instance,
@@ -2478,7 +2428,26 @@ def media_details(
             item=detail_item,
             user=request.user,
         ),
+        "personal_media": association_service.personal_media_payloads(
+            association_service.associations_for_target_item(request.user, detail_item),
+            request.user,
+        )
+        if detail_item is not None and request.user.is_authenticated and not public_view and not request.user.is_demo
+        else [],
     }
+    if media_type == MediaTypes.COMIC_ISSUE.value:
+        template = "app/comic_issue_details.html"
+    elif render_secondary_only:
+        template = "app/components/detail_secondary_content.html"
+    else:
+        template = "app/media_details.html"
+    response = render(
+        request,
+        template,
+        context,
+    )
+    # Log after render(): template tags (the sidebar props) run inside it, so
+    # logging first reported a fast "complete" while the request still blocked.
     logger.info(
         "detail_render_complete path=%s phase=%s media_type=%s source=%s duration_ms=%.2f",
         request.path,
@@ -2487,14 +2456,4 @@ def media_details(
         source,
         (time.perf_counter() - detail_view_started_at) * 1000,
     )
-    if media_type == MediaTypes.COMIC_ISSUE.value:
-        template = "app/comic_issue_details.html"
-    elif render_secondary_only:
-        template = "app/components/detail_secondary_content.html"
-    else:
-        template = "app/media_details.html"
-    return render(
-        request,
-        template,
-        context,
-    )
+    return response

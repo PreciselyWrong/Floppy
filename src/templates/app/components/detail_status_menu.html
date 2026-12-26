@@ -11,7 +11,7 @@
     {% csrf_token %}
     <button type="button"
             x-ref="trigger"
-            class="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[var(--color-surface-border)] bg-[var(--color-surface-strong)] px-4 py-3 text-[var(--color-text)] transition-colors hover:bg-[var(--color-surface-hover)] cursor-pointer disabled:cursor-wait disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+            class="inline-flex min-h-11 items-center gap-2 ui-corner border border-[var(--color-surface-border)] bg-[var(--color-surface-strong)] px-4 py-3 text-[var(--color-text)] transition-colors hover:bg-[var(--color-surface-hover)] cursor-pointer disabled:cursor-wait disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
             aria-haspopup="menu"
             :aria-expanded="open ? 'true' : 'false'"
             aria-label="{% translate 'Change status' %}"

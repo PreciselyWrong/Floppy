@@ -45,6 +45,14 @@ MOVED = {
         "ListRecommendation",
     ),
     "users.HomePinnedItem.item": (match_corrections._move_relations, "HomePinnedItem"),
+    "app.MediaAssociation.source_item": (
+        match_corrections._move_media_associations,
+        "MediaAssociation",
+    ),
+    "app.MediaAssociation.target_item": (
+        match_corrections._move_media_associations,
+        "MediaAssociation",
+    ),
     "integrations.ExternalReference.corrected_item": (
         external_references.save_correction,
         "corrected_item",
@@ -77,6 +85,10 @@ NOT_MOVED_BECAUSE = {
         "Chooses whose metadata to show for that exact item; it does not "
         "describe the corrected title."
     ),
+    "app.SharedWatch.item": (
+        "Names the title two people logged together. A correction changes only the "
+        "corrector's copy, and the other person's copy keeps the original item."
+    ),
     "lists.ListActivity.item": "A log of past list edits: history, not state.",
     "integrations.SourcePlaybackEvent.source_item": "The original source Item of a delivered play is immutable.",
     "integrations.PlaybackReferenceDecision.target_item": "The destination chosen in a historical user decision is immutable.",
@@ -84,12 +96,20 @@ NOT_MOVED_BECAUSE = {
         "Evidence of what the import matched; the correction is recorded in "
         "corrected_item."
     ),
+    "integrations.NetflixPendingRow.resolved_item": (
+        "Evidence of what the import review recorded; the play it created "
+        "moves with the correction."
+    ),
     "integrations.PlexWatchlistSyncItem.item": _SYNC_BOOKKEEPING,
     "integrations.CollectionSourceState.item": _SYNC_BOOKKEEPING,
     "integrations.ProviderStateObservation.item": _SYNC_BOOKKEEPING,
     "integrations.StateConflict.item": _SYNC_BOOKKEEPING,
     "integrations.OutboundStateDelivery.item": _SYNC_BOOKKEEPING,
     "integrations.RatingSyncEdit.item": _SYNC_BOOKKEEPING,
+    "integrations.PlexWatchedPush.item": (
+        "A log of watched marks already sent to Plex: history, not state. The "
+        "echo filter matches on machine_identifier and rating_key, not item."
+    ),
     "users.User.notification_excluded_items": (
         "Known gap: a notification exclusion stays on the old item. Moving it "
         "changes correction behaviour, so it is left for its own change."

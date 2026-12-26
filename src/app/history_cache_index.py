@@ -47,6 +47,7 @@ from app.models import (
     VideoPlay,
 )
 from app.play_duration import has_dated_span
+from app.services import podcast_listening
 
 logger = logging.getLogger(__name__)
 
@@ -277,6 +278,15 @@ def _build_shared_history_days(user, requested_media_types, bounds=None):
             .distinct()
         )
     podcast_count = _add_days(days, podcast_days)
+    if include_podcast:
+        podcast_count += _add_days(
+            days,
+            _within(podcast_listening.sittings_for(user), "ended_at", bounds)
+            .annotate(day=TruncDate("ended_at"))
+            .order_by()
+            .values_list("day", flat=True)
+            .distinct(),
+        )
 
     video_count = 0
     if include_video:

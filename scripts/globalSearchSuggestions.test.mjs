@@ -59,7 +59,7 @@ async function type(field, value, ready) {
   await act(async () => { await settle(ready); });
 }
 
-async function mountSearch(onLoadSuggestions) {
+async function mountSearch(onLoadSuggestions, onSubmit) {
   const container = doc.createElement('div');
   doc.body.appendChild(container);
   const view = createRoot(container);
@@ -68,6 +68,7 @@ async function mountSearch(onLoadSuggestions) {
       mediaTypes: [{ display: 'All', value: 'all' }],
       labels: { inputLabel: 'Search' },
       onLoadSuggestions,
+      onSubmit,
     }));
   });
   return { view, field: () => globalThis.__textInputs.Search };
@@ -114,6 +115,15 @@ test('a cancelled request never replaces the newer answer', async () => {
   await act(async () => view.unmount());
 });
 
+test('Return searches for the text in the field, even before the last letter reaches the state', async () => {
+  const sent = [];
+  const { view, field } = await mountSearch(async () => ({ suggestions: [] }), ({ query }) => sent.push(query));
+  await act(async () => { field().onChangeText('kean'); });
+  await act(async () => { field().onSubmitEditing({ nativeEvent: { text: 'keanu' } }); });
+  assert.deepEqual(sent, ['keanu']);
+  await act(async () => view.unmount());
+});
+
 test('web: the shared request helper passes the cancel signal to fetch', async () => {
   const seen = [];
   const request = createWebRequest({
@@ -127,10 +137,18 @@ test('web: the shared request helper passes the cancel signal to fetch', async (
 
 test('Expo: suggestions pass the cancel signal through the transport to fetch', async () => {
   const seen = [];
+  let suggestionStarted;
+  const started = new Promise(resolve => { suggestionStarted = resolve; });
   const storage = { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} };
   const fetchImpl = async (url, init) => {
     seen.push({ url, signal: init.signal });
     if (init.signal?.aborted) throw Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' });
+    if (url.includes('/api/v1/search/suggestions/')) {
+      suggestionStarted();
+      return new Promise((_, reject) => init.signal.addEventListener('abort', () => {
+        reject(Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' }));
+      }, { once: true }));
+    }
     return new Response(JSON.stringify({ suggestions: [], access: 'a', refresh: 'r', user: { username: 'u' } }), {
       headers: { 'Content-Type': 'application/json' },
     });
@@ -141,12 +159,16 @@ test('Expo: suggestions pass the cancel signal through the transport to fetch', 
   assert.ok(session, 'signed in with a token');
   const search = createRemoteSearchActions(session.request);
   const controller = new AbortController();
-  await search.loadSuggestions({ query: 'st', mediaType: 'tv', signal: controller.signal });
+  const pending = search.loadSuggestions({ query: 'st', mediaType: 'tv', signal: controller.signal });
+  await started;
   const call = seen.find(entry => entry.url.includes('/api/v1/search/suggestions/'));
-  assert.equal(call.signal, controller.signal);
+  assert.ok(call.signal);
+  assert.equal(call.signal.aborted, false);
 
   // A cancelled request rejects as cancelled, not as "could not reach the server".
   controller.abort();
+  assert.equal(call.signal.aborted, true);
+  await assert.rejects(pending, error => error.name === 'AbortError');
   await assert.rejects(
     search.loadSuggestions({ query: 'sta', mediaType: 'tv', signal: controller.signal }),
     error => error.name === 'AbortError',

@@ -1,10 +1,13 @@
-import React, { useContext, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, useWindowDimensions } from 'react-native';
 import { shelfCardWidth } from '../../../frontend/ui/HomeShelves';
+import { mergeStreaks, streakKey } from '../../../frontend/ui/statisticsDeferred.mjs';
 import { useMobileGridLayout } from '../data/useMobileGridLayout';
+import { usePoller } from '../../../frontend/ui/usePoller';
 import { AdaptivePresentationSheet } from '../components/AdaptivePresentationSheet';
 import { SheetBodyScrollView } from '../components/SheetHost';
 import { StatisticsView } from '../../../frontend/pages/StatisticsView';
+import { deliverExport, exportActions, exportOptions } from '../../../frontend/ui/statisticsExport';
 import { Screen } from '../components/Screen';
 import StatisticsMenu, { useStatisticsRail } from '../surfaces/StatisticsMenu';
 import StatisticsPreferencesTrigger from '../surfaces/StatisticsPreferencesTrigger';
@@ -28,7 +31,7 @@ export const surface = {
   status: 'in_progress',
   title: 'Statistics summary, charts, talent and video game overview',
   where: 'Statistics screen summary cards, highlights, range/compare/media-type controls, charts, talent and video game overview',
-  note: 'The shared StatisticsView owns the heading, summary/comparison/charts/talent/overviews order and section states. Everything comes from /api/v1/statistics: overview (range, Compare-to section with deltas, server media-type gate), talent (role leaders, featured repeat player), preferences (compare mode, default range, media types, sorts) and featured-person selection. The range picker highlights the server-resolved range, named ranges resolve on the server, and custom ranges send explicit dates. The Statistics preferences modal (activity view, duration format, week start, rating scale, anime split) saves through PATCH /api/v1/statistics/preferences/ and the screen shows the Building and Refreshing banners. iOS and Android runtime are unverified.',
+  note: 'The shared StatisticsView owns the heading, summary/comparison/charts/talent/overviews order and section states. Everything comes from /api/v1/statistics: overview (range, Compare-to section with deltas, server media-type gate), talent (role leaders, featured repeat player), preferences (compare mode, default range, media types, sorts) and featured-person selection. The range picker highlights the server-resolved range, named ranges resolve on the server, and custom ranges send explicit dates. The Statistics preferences modal (duration format, week start, rating scale, anime split) saves through PATCH /api/v1/statistics/preferences/ and the screen shows the Building and Refreshing banners. iOS and Android runtime are unverified.',
 };
 
 const labels = {
@@ -85,6 +88,25 @@ export default function StatisticsScreen({ navigate, onBack }) {
 
   const rangeKey = JSON.stringify(rangeRequest);
 
+  // A streak type's ranked rows are left out of the overview and read when its
+  // drill-down opens. One store per overview, so a late answer for an earlier
+  // range cannot reach a newer one; each type is read once.
+  const loadedRange = useRef({});
+  const [streakVersion, setStreakVersion] = useState(0);
+  const streakStore = useMemo(() => ({ results: new Map(), pending: new Set() }), [payload]);
+  const requestStreakRankings = useCallback(kind => {
+    const key = streakKey(kind);
+    if (!server || !kind || streakStore.results.has(key) || streakStore.pending.has(key)) return;
+    streakStore.pending.add(key);
+    transport.loadStreakRankings(loadedRange.current, kind).then(body => {
+      if (body?.rankings) {
+        streakStore.results.set(key, body);
+        setStreakVersion(count => count + 1);
+      }
+    }).catch(error => console.warn('Streak rankings could not load', error))
+      .finally(() => streakStore.pending.delete(key));
+  }, [transport, server, streakStore]);
+
   useEffect(() => {
     if (!server) return undefined;
     let cancelled = false;
@@ -105,8 +127,10 @@ export default function StatisticsScreen({ navigate, onBack }) {
     }
     let cancelled = false;
     setModelState(current => (current === 'ready' || current === 'refreshing' ? 'refreshing' : 'loading'));
-    transport.loadModel({ ...rangeRequest, compare }).then(data => {
+    const requested = { ...rangeRequest, compare };
+    transport.loadModel(requested).then(data => {
       if (cancelled) return;
+      loadedRange.current = requested;
       setPayload(data || null);
       setModelState('ready');
       setRefreshing(false);
@@ -143,29 +167,25 @@ export default function StatisticsScreen({ navigate, onBack }) {
     [payload, selectedTypes],
   );
 
-  useEffect(() => {
-    if (!server || !(remote?.refreshing || remote?.rangeStale || remote?.building)) return undefined;
-    let cancelled = false;
-    let timer;
-    const poll = () => {
-      transport.loadRefreshStatus({ rangeName: remote?.rangeName }).then(async status => {
-        if (cancelled) return;
-        const rangeReady = remote.rangeStale && !status?.range_stale;
-        const customFinished = !remote.rangeName && remote.refreshing && !status?.refreshing;
-        if (rangeReady || customFinished) {
-          const data = await transport.loadModel({ ...rangeRequest, compare });
-          if (cancelled) return;
-          setPayload(data || null);
-          setTalentKey(value => value + 1);
-        } else {
-          setPayload(current => current && { ...current, refreshing: status?.refreshing, range_stale: status?.range_stale });
-        }
-      }).catch(failure => console.warn('Statistics refresh status could not load', failure))
-        .finally(() => { if (!cancelled) timer = setTimeout(poll, 15000); });
-    };
-    timer = setTimeout(poll, 15000);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [server, transport, rangeKey, compare, remote?.refreshing, remote?.rangeStale, remote?.building, payload]);
+  usePoller(async ({ isCurrent }) => {
+    const status = await transport.loadRefreshStatus({ rangeName: remote?.rangeName });
+    if (!isCurrent()) return false;
+    const rangeReady = remote.rangeStale && !status?.range_stale;
+    const customFinished = !remote.rangeName && remote.refreshing && !status?.refreshing;
+    if (rangeReady || customFinished) {
+      const data = await transport.loadModel({ ...rangeRequest, compare });
+      if (!isCurrent()) return false;
+      setPayload(data || null);
+      setTalentKey(value => value + 1);
+    } else {
+      setPayload(current => current && { ...current, refreshing: status?.refreshing, range_stale: status?.range_stale });
+    }
+    return true;
+  }, {
+    enabled: Boolean(server && (remote?.refreshing || remote?.rangeStale || remote?.building)),
+    restartKey: `${rangeKey}|${compare}`,
+    intervalMs: 15000,
+  });
   const types = selectedTypes || remote?.selectedMediaTypes || [];
 
   const loading = modelState === 'loading';
@@ -205,7 +225,12 @@ export default function StatisticsScreen({ navigate, onBack }) {
     highlightGoals: remote?.highlightGoals || {},
     highlightCardWidth: shelfCardWidth(width, mobileGridLayout),
     rankings: remote?.rankings,
-    insights: remote?.insights,
+    mediaStory: remote?.mediaStory,
+    insights: remote?.insights && { ...mergeStreaks(remote.insights, streakStore.results), requestStreakRankings },
+    activity: remote?.activity && {
+      ...remote.activity,
+      selected: { trend: prefs?.statistics_activity_trend, view: prefs?.statistics_activity_view },
+    },
     scaleMax: remote?.scaleMax || 10,
     rangeDays: remote?.rangeDays || 0,
     loading,
@@ -213,18 +238,14 @@ export default function StatisticsScreen({ navigate, onBack }) {
     empty,
     refreshing: refreshing || modelState === 'refreshing' || Boolean(remote?.building || remote?.refreshing || remote?.rangeStale),
     updatedLabel: '',
-  }), [range, types, remote, loading, error, empty, refreshing, modelState, width, mobileGridLayout]);
+  }), [range, types, remote, loading, error, empty, refreshing, modelState, width, mobileGridLayout, prefs, streakStore, streakVersion, requestStreakRankings]);
 
   const featured = useMemo(
     () => featuredOverride || featuredFromPerson(talentPayload?.featuredPerson),
     [featuredOverride, talentPayload],
   );
 
-  const chartModel = useMemo(() => ({
-    ...(remote?.charts || {}),
-    featured,
-    empty,
-  }), [remote, featured, empty]);
+  const chartModel = useMemo(() => ({ featured, empty }), [featured, empty]);
 
   const talentModel = useMemo(() => {
     const base = talentFromPayload(talentPayload) || {
@@ -249,6 +270,21 @@ export default function StatisticsScreen({ navigate, onBack }) {
   }), [remote]);
 
   const comparisonModel = remote?.comparison && remote.comparison.rows ? remote.comparison : null;
+
+  // Share or export the range and media filter on screen. The server builds one
+  // document from the same snapshot as this page; the device only delivers it.
+  const exporter = useMemo(() => (server && remote?.range ? {
+    options: exportOptions(),
+    actions: exportActions(),
+    deliver: deliverExport,
+    load: async option => {
+      const info = remote.range;
+      return transport.loadExport({
+        rangeName: info.name || undefined, startDate: info.startDate, endDate: info.endDate,
+        mediaTypes: types, format: option.format,
+      });
+    },
+  } : undefined), [server, remote, transport, types]);
 
   function retry() {
     setReloadKey(value => value + 1);
@@ -311,6 +347,13 @@ export default function StatisticsScreen({ navigate, onBack }) {
 
   // The server sorts the talent boards by the saved preference, so a sort
   // change saves it and reloads the section.
+  function saveActivityChoice(key, value) {
+    setPrefs(current => current && { ...current, [key]: value });
+    transport.saveActivityChoice({ key, value }).catch(failure => {
+      console.warn('Statistics choice could not be saved', failure);
+    });
+  }
+
   function saveSort(save, sortBy) {
     save({ sortBy })
       .then(() => setTalentKey(value => value + 1))
@@ -370,12 +413,12 @@ export default function StatisticsScreen({ navigate, onBack }) {
       model={model}
       ToolbarMenu={StatisticsMenu}
       renderToolbarControls={RailControls ? controls => <RailControls {...controls} onOpenPreferences={openPreferences} /> : undefined}
-      renderRankingSheet={({ open, title, subtitle, onClose, onDismissed, children }) => <AdaptivePresentationSheet
+      renderRankingSheet={({ open, title, subtitle, onClose, onDismissed, back, children, actions, preserveScroll, snapPoints }) => <AdaptivePresentationSheet
         isPresented={open} onDismiss={onClose} onClose={onClose} onDismissed={onDismissed}
-        title={title} subtitle={subtitle}
+        title={title} subtitle={subtitle} back={back} actions={actions} snapPoints={snapPoints}
         containerColor={statisticsPalette.background} titleColor={statisticsPalette.text}
         subtitleColor={statisticsPalette.textMuted}>
-        <SheetBodyScrollView testID="stats-ranking-scroll"
+        <SheetBodyScrollView testID="stats-ranking-scroll" navigation={preserveScroll} back={back}
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}>
           {children}
         </SheetBodyScrollView>
@@ -394,6 +437,8 @@ export default function StatisticsScreen({ navigate, onBack }) {
       onChangeMediaTypes={changeMediaTypes}
       onCompareMode={changeCompare}
       onRefresh={refresh}
+      exporter={exporter}
+      onActivityPreference={saveActivityChoice}
       onSelectHighlight={item => {
         if (item.person) navigate('People', { identity: item.person });
         // Expo History does not expose across-year month/day filters, so its

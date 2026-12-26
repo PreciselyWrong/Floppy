@@ -30,15 +30,15 @@ class UpstreamSyncHomeTests(TestCase):
         )
         response = self.client.get(reverse("home_screen"))
         self.assertEqual(response.status_code, 200)
-        sections = response.context["home_screen_props"]["sections"]
-        rows = {row["id"]: row for section in sections for row in section["rows"]}
+        payload = {"rows": response.context["home_screen_props"]["rows"]}
+        rows = {row["id"]: row for row in payload["rows"]}
         self.assertEqual(rows[music.pk]["recent_show"], "all")
         self.assertFalse(rows[journal.pk]["filters"]["binge_grouping"])
         self.assertFalse(rows[journal.pk]["open_last_episode"])
         response = self.client.post(
             reverse("home_screen"),
             {
-                "home_screen_sections": json.dumps(sections),
+                "home_screen_sections": json.dumps(payload),
                 "show_media_type_headers": "1",
             },
         )
@@ -55,15 +55,13 @@ class UpstreamSyncHomeTests(TestCase):
         self.user.video_enabled = True
         self.user.save(update_fields=["video_enabled"])
         response = self.client.get(reverse("home_screen"))
-        sections = response.context["home_screen_props"]["sections"]
-        video = next(
-            section for section in sections if section["media_type"] == "video"
-        )
-        video["rows"][0]["custom_title"] = "Saved video row"
+        payload = {"rows": response.context["home_screen_props"]["rows"]}
+        video = next(row for row in payload["rows"] if row["media_type"] == "video")
+        video["custom_title"] = "Saved video row"
         response = self.client.post(
             reverse("home_screen"),
             {
-                "home_screen_sections": json.dumps(sections),
+                "home_screen_sections": json.dumps(payload),
             },
         )
         self.assertEqual(response.status_code, 302)

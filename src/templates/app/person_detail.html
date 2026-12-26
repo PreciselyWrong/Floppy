@@ -33,6 +33,8 @@
       </div>
     </section>
   {% endif %}
+  {% include "app/components/personal_media_section.html" %}
+
   {% translate "All" as media_i18n_2 %}{% translate "Rated" as media_i18n_3 %}{% translate "Not Rated" as media_i18n_4 %}{% translate "Collected" as media_i18n_5 %}{% translate "Not Collected" as media_i18n_6 %}{% translate "Any" as media_i18n_7 %}{% translate "Not Caught Up" as media_i18n_8 %}{% translate "Caught Up" as media_i18n_9 %}{% translate "Released" as media_i18n_10 %}{% translate "Not Released" as media_i18n_11 %}<div {% detail_section_attrs user "person" "content" "filmography" %}
        x-data="{
     mediaListUrl: '{{ person_detail_url }}',
@@ -41,17 +43,20 @@
     statuses: [],
     rating: '{{ current_rating|escapejs }}',
     collection: '{{ current_collection|escapejs }}',
+    adult_mode: '{{ current_adult_mode|escapejs }}',
     progress: 'all',
     genre: '{{ current_genre|escapejs }}',
     implied_genre: '{{ current_implied_genre|escapejs }}',
     year: '{{ current_year|escapejs }}',
     release: 'all',
     source: '{{ current_source|escapejs }}',
+    media_status: '',
     language: '',
     country: '',
     platform: '',
     origin: '',
     format: '',
+    video_format: '',
     author: '',
     selectedTags: [],
     tagMode: 'or',
@@ -136,6 +141,9 @@
       if (this.source) { labels.push(this.source.toUpperCase()); }
       if (this.rating !== 'all') { labels.push(this.ratingLabels[this.rating] || this.rating); }
       if (this.collection !== 'all') { labels.push(this.collectionLabels[this.collection] || this.collection); }
+      if (this.adult_mode !== 'default') {
+        labels.push(this.adult_mode === 'no_adult' ? gettext('No Adult') : gettext('Only Adult'));
+      }
       if (this.selectedTags.length) {
         const prefix = this.tagMode === 'not' ? '-' : '+';
         labels.push(prefix + this.selectedTags.join(this.tagMode === 'and' ? ' & ' : ', '));
@@ -147,12 +155,14 @@
     clearFilters() {
       this.rating = 'all';
       this.collection = 'all';
+      this.adult_mode = 'default';
       this.progress = 'all';
       this.genre = '';
       this.implied_genre = '';
       this.year = '';
       this.release = 'all';
       this.source = '';
+      this.media_status = '';
       this.department = '';
       this.language = '';
       this.country = '';

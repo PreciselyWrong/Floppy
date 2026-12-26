@@ -28,6 +28,7 @@ from app.collection_fields import (
     save_collection_field_schema,
     serialize_collection_field_schema,
 )
+from app.collection_helpers import known_game_platform_options
 from app.forms import CollectionEntryForm
 from app.log_safety import exception_summary
 from app.media_list_filters import media_list_entries_for_items
@@ -42,6 +43,7 @@ from app.models import (
 from app.providers import services
 from app.services import metadata_resolution
 from app.templatetags import app_tags
+from app.text_search import fold_text
 from integrations.models import CollectionSourceState
 from users.home_screen import get_home_configurable_media_types
 from users.templatetags import user_tags
@@ -115,12 +117,12 @@ def _custom_field_filters(fields):
 # ($[2]) on SQLite, so a database lookup silently matches nothing.
 def _custom_value_entry_ids(collection, query):
     """Return ids of entries with a custom field value containing *query*."""
-    needle = query.casefold()
+    needle = fold_text(query)
     return [
         entry_id
         for entry_id, values in collection.values_list("id", "custom_field_values")
         if any(
-            not isinstance(value, bool) and needle in str(value).casefold()
+            not isinstance(value, bool) and needle in fold_text(value)
             for value in (values or {}).values()
         )
     ]
@@ -678,7 +680,7 @@ def collection_list(request, media_type=None):
     collection = helpers.get_user_collection(request.user, effective_media_type)
     if search_query:
         collection = collection.filter(
-            Q(item__title__icontains=search_query)
+            Q(item__title__folded__contains=search_query)
             | Q(id__in=_custom_value_entry_ids(collection, search_query)),
         )
     if custom_filter_field:
@@ -1863,7 +1865,7 @@ def _edit_form_for(
     )
 
 
-def _attach_entry_edit_forms(user, entries, platform_choices=None):
+def _attach_entry_edit_forms(user, entries, platform_choices=None, game_platform_options=None):
     """Give each real CollectionEntry what its inline edit form needs."""
     for entry in entries:
         entry.edit_form = _edit_form_for(
@@ -1873,6 +1875,7 @@ def _attach_entry_edit_forms(user, entries, platform_choices=None):
             instance=entry,
             choices_override=platform_choices,
         )
+        entry.edit_form.game_platform_options = game_platform_options
         entry.edit_form_id = f"collection-edit-form-{entry.id}"
         entry.edit_id_prefix = f"edit_{entry.id}_"
         entry.edit_update_url = reverse("collection_update", args=[entry.id])
@@ -1935,8 +1938,16 @@ def build_collection_modal_context(
     existing_entry = existing_entries.first()
     season_audit_entries = _build_collection_season_audit_entries(request.user, item)
     episode_audit_entries = _build_collection_episode_audit_entries(request.user, item)
+    game_platform_options = (
+        known_game_platform_options(request.user)
+        if media_type == MediaTypes.GAME.value
+        else None
+    )
+
     visible_existing_entries = list(existing_entries)
-    _attach_entry_edit_forms(request.user, visible_existing_entries, platform_choices)
+    _attach_entry_edit_forms(
+        request.user, visible_existing_entries, platform_choices, game_platform_options
+    )
     _attach_entry_edit_forms(
         request.user, [row["entry"] for row in episode_audit_entries]
     )
@@ -1953,6 +1964,7 @@ def build_collection_modal_context(
         if platform_choices
         else None,
     )
+    form.game_platform_options = game_platform_options
     form.fields["item"].initial = item.id
 
     return_url = (

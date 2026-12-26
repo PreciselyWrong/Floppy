@@ -138,6 +138,7 @@ DETAIL_LAYOUT_FAMILIES = {
                 ("details", "Details"),
                 ("genres", "Genres"),
                 ("studios", "Studios"),
+                ("game_groups", "Franchises & series"),
                 ("collection", "Collection"),
             ),
             "content": _zone(
@@ -286,8 +287,10 @@ def resolved_detail_layouts(saved_layouts):
     return resolved
 
 
-def detail_layout_family(media_type):
+def detail_layout_family(media_type, music_detail_kind=""):
     """Map a media type to the detail-page family used by Appearance."""
+    if music_detail_kind == "album":
+        return "music_album"
     if media_type == "episode":
         return "episode"
     if media_type in {"tv", "anime", "season"}:

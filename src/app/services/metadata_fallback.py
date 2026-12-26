@@ -14,6 +14,28 @@ def stored_detail_children(item):
     return rows.filter(media_type="season").order_by("season_number", "pk")
 
 
+# Detail pages save this placeholder on the item, so it does not count as a synopsis.
+NO_SYNOPSIS = "No synopsis available."
+
+
+def has_synopsis(value):
+    """Return whether ``value`` is real synopsis text."""
+    return value not in (None, "", NO_SYNOPSIS)
+
+
+def with_stored_book_details(metadata, item):
+    """Fill a book's missing synopsis and series from what an import stored."""
+    if not item or item.media_type != "book" or not isinstance(metadata, dict):
+        return metadata
+    filled = dict(metadata)
+    if has_synopsis(item.synopsis) and not has_synopsis(filled.get("synopsis")):
+        filled["synopsis"] = item.synopsis
+    if item.series_name and not filled.get("series_name"):
+        filled["series_name"] = item.series_name
+        filled["series_position"] = item.series_position
+    return filled
+
+
 def stored_metadata_fallback(item, *, include_children=False):
     """Build minimal metadata from a stored Item when the provider is unavailable."""
     metadata = {
@@ -31,9 +53,20 @@ def stored_metadata_fallback(item, *, include_children=False):
         # them a synced item loses its rating chip and book series line (#1077).
         "score": item.provider_rating,
         "score_count": item.provider_rating_count,
+        "provider_franchise_id": item.provider_franchise_id,
+        "provider_franchise_name": item.provider_franchise_name,
+        "provider_franchise_ids": list(item.provider_franchise_ids or []),
+        "provider_collection_id": item.provider_collection_id,
+        "provider_collection_name": item.provider_collection_name,
+        "provider_collection_ids": list(item.provider_collection_ids or []),
         "series_name": item.series_name,
         "series_position": item.series_position,
         "max_progress": item.book_max_progress,
+        "max_progress_volumes": (
+            item.provider_volume_count
+            if item.media_type == "manga"
+            else None
+        ),
         "cast": [],
         "crew": [],
         "studios_full": [],

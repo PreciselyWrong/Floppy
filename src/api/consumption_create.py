@@ -143,9 +143,12 @@ def create_provider_consumption(user, media_type, body):
 
     media_form.save()
     apply_image_url(item, media_form.cleaned_data.get("image_url"))
-    episode_count_fields = metadata_utils.apply_provider_episode_count(item, metadata)
-    if episode_count_fields:
-        item.save(update_fields=episode_count_fields)
+    provider_count_fields = metadata_utils.apply_provider_episode_count(item, metadata)
+    provider_count_fields.extend(
+        metadata_utils.apply_provider_volume_count(item, metadata),
+    )
+    if provider_count_fields:
+        item.save(update_fields=provider_count_fields)
     BasicMedia.objects.annotate_episode_progress([media_form.instance], media_type)
     return media_form.instance
 
@@ -156,6 +159,29 @@ def _overlaps(entry, start, end):
     if not (entry_start and entry_end and start and end):
         return False
     return entry_start <= end and entry_end >= start
+
+
+_SKIP_IF_EXISTING_KEYS = frozenset({"status", "overlaps"})
+
+
+def _skip_if_existing_error(value):
+    """Return why a skip_if_existing filter is malformed, or ``None``."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        return "`skip_if_existing` must be an object."
+    unknown = sorted(set(value) - _SKIP_IF_EXISTING_KEYS)
+    if unknown:
+        return f"`skip_if_existing` has unknown keys: {', '.join(unknown)}."
+    if "overlaps" in value and not isinstance(value["overlaps"], bool):
+        return "`skip_if_existing.overlaps` must be true or false."
+    if "status" in value:
+        status = value["status"]
+        if isinstance(status, bool) or not isinstance(status, (str, int)):
+            return "`skip_if_existing.status` must be a status label or code."
+        if get_media_status(status, reverse=True) is None:
+            return f"`skip_if_existing.status` is not a known status: {status!r}."
+    return None
 
 
 def matching_equivalent(entries, skip_if_existing, form_data):
@@ -199,6 +225,9 @@ def plan_consumption(user, spec):
         )
     if not spec.get("media_id"):
         return ConsumptionPlan("invalid", detail="'media_id' is required.")
+    skip_error = _skip_if_existing_error(spec.get("skip_if_existing"))
+    if skip_error:
+        return ConsumptionPlan("invalid", detail=skip_error)
 
     body = normalize_body(
         media_type,

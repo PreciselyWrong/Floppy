@@ -87,6 +87,111 @@ info:
     name: AGPL-3.0
     url: https://www.gnu.org/licenses/agpl-3.0.html
 paths:
+  /api/v1/capabilities/:
+    get:
+      operationId: getCapabilities
+      description: Return the capability manifest for any authenticated credential.
+      tags:
+      - api
+      security:
+      - bearerAuth: []
+      - ApiKeyAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CapabilitiesResponse'
+          description: ''
+      x-required-scope: any
+  /api/v1/consumptions/batch/:
+    post:
+      operationId: planOrApplyConsumptionBatch
+      description: |-
+        Dry-run each item, or with `execute: true` queue the writes.
+
+        Dry-run returns a per-item `outcome` (`would_create`, `would_append`,
+        `skip`, `ambiguous`, `invalid`, `unavailable`, `not_found`) plus the
+        item's `existing` consumptions so the caller decides what counts as a
+        duplicate. Execution requires a caller `operation_id`; its client_ref
+        set is fixed on the first execute and resubmitting it only finishes
+        unfinished items.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConsumptionBatchRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ConsumptionBatchRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ConsumptionBatchRequest'
+        required: true
+      security:
+      - bearerAuth: []
+      - ApiKeyAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsumptionBatchPlanResponse'
+          description: ''
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsumptionBatchExecuteResponse'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailError'
+          description: ''
+      x-required-scope: watchlist:write
+  /api/v1/consumptions/batch/{operation_id}/:
+    get:
+      operationId: getConsumptionBatch
+      description: Return every item's outcome and the counts per outcome.
+      parameters:
+      - in: path
+        name: operation_id
+        schema:
+          type: string
+          pattern: ^[^/]+$
+        required: true
+      tags:
+      - api
+      security:
+      - bearerAuth: []
+      - ApiKeyAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsumptionBatchDetailResponse'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailError'
+          description: ''
+      x-required-scope: watchlist:read
   /api/v1/discover/:
     get:
       operationId: api_v1_discover_retrieve
@@ -242,6 +347,11 @@ paths:
                     type: string
                     description: Private edit URL. Replace {field} with the field
                       name.
+                  editor:
+                    type: object
+                    description: Editable custom-metadata specs and current values
+                      for PATCH on the item metadata route.
+                    additionalProperties: true
                   children:
                     type: object
                     properties:
@@ -464,6 +574,11 @@ paths:
                     type: string
                     description: Private edit URL. Replace {field} with the field
                       name.
+                  editor:
+                    type: object
+                    description: Editable custom-metadata specs and current values
+                      for PATCH on the item metadata route.
+                    additionalProperties: true
           description: ''
         '400':
           content:
@@ -614,6 +729,11 @@ paths:
                     type: string
                     description: Private edit URL. Replace {field} with the field
                       name.
+                  editor:
+                    type: object
+                    description: Editable custom-metadata specs and current values
+                      for PATCH on the item metadata route.
+                    additionalProperties: true
           description: ''
         '400':
           content:
@@ -937,6 +1057,12 @@ paths:
           type: string
         description: Filter music entries by an implied (derived) genre name.
       - in: query
+        name: layout
+        schema:
+          type: string
+        description: '`grid` groups music listens by album and day. Omit or use `list`
+          for individual plays.'
+      - in: query
         name: limit
         schema:
           type: integer
@@ -1108,6 +1234,12 @@ paths:
         name: implied_genre
         schema:
           type: string
+      - in: query
+        name: layout
+        schema:
+          type: string
+        description: '`grid` groups music listens by album and day. Omit or use `list`
+          for individual plays.'
       - in: query
         name: logging_style
         schema:
@@ -1931,6 +2063,16 @@ paths:
       operationId: api_v1_lists_items_retrieve
       description: Get items of a list.
       parameters:
+      - in: query
+        name: include
+        schema:
+          type: string
+        description: 'Optional comma-separated extra item fields. `backdrop` adds
+          `results[].item.backdrop`: a 16:9 artwork URL, or null when no usable backdrop
+          is cached yet. Omitted means not requested. A null does not always mean
+          the artwork does not exist: a background warm may fill it for a later request,
+          so clients should use their own fallback and avoid polling every null. Applies
+          to the full representation.'
       - in: path
         name: list_id
         schema:
@@ -2064,6 +2206,16 @@ paths:
         schema:
           type: string
         description: Music-only implied genre filter.
+      - in: query
+        name: include
+        schema:
+          type: string
+        description: 'Optional comma-separated extra item fields. `backdrop` adds
+          `results[].item.backdrop`: a 16:9 artwork URL, or null when no usable backdrop
+          is cached yet. Omitted means not requested. A null does not always mean
+          the artwork does not exist: a background warm may fill it for a later request,
+          so clients should use their own fallback and avoid polling every null. Applies
+          to the full representation.'
       - in: query
         name: initial
         schema:
@@ -2224,6 +2376,7 @@ paths:
         schema:
           type: string
           enum:
+          - activity_or_release
           - added
           - author
           - critic_rating
@@ -2445,6 +2598,16 @@ paths:
           type: string
         description: Music-only implied genre filter.
       - in: query
+        name: include
+        schema:
+          type: string
+        description: 'Optional comma-separated extra item fields. `backdrop` adds
+          `results[].item.backdrop`: a 16:9 artwork URL, or null when no usable backdrop
+          is cached yet. Omitted means not requested. A null does not always mean
+          the artwork does not exist: a background warm may fill it for a later request,
+          so clients should use their own fallback and avoid polling every null. Applies
+          to the full representation.'
+      - in: query
         name: initial
         schema:
           type: string
@@ -2608,6 +2771,7 @@ paths:
         schema:
           type: string
           enum:
+          - activity_or_release
           - added
           - author
           - critic_rating
@@ -2735,7 +2899,11 @@ paths:
         Send an `Idempotency-Key` header to make a retry safe: repeating the
         same key and body replays the first success (header
         `Idempotent-Replayed: true` and `idempotent_replayed: true` in the body) instead of appending another play. The
-        same key with a different body is refused with 422.
+        same key with a different body is refused with 422. The receipt is
+        cache-backed for 24 hours and separate from the database write, so it
+        protects an ordinary retry but not a cache flush/restart or a crash
+        after the write commits; read the item's history after an uncertain
+        outcome.
 
         `progress` set here (and returned by every media/history endpoint) is
         always this one consumption's own value, never a sum across a user's
@@ -2752,8 +2920,10 @@ paths:
         description: 'Optional. Repeating the same key and body replays the first
           success (`idempotent_replayed: true`) instead of appending another play;
           the same key with a different body returns 422 `IDEMPOTENCY_KEY_REUSED`.
-          Records last 24 hours. Use after a timeout or 499, when the write may have
-          committed.'
+          Records last 24 hours in the server cache, separately from the database
+          write: an ordinary retry is protected, but a cache flush/restart or a crash
+          after the write commits can still allow a duplicate. Read the item''s history
+          after an uncertain outcome.'
       - in: path
         name: media_type
         schema:
@@ -3527,6 +3697,11 @@ paths:
                     type: string
                     description: Private edit URL. Replace {field} with the field
                       name.
+                  editor:
+                    type: object
+                    description: Editable custom-metadata specs and current values
+                      for PATCH on the item metadata route.
+                    additionalProperties: true
           description: ''
         '404':
           content:
@@ -3815,6 +3990,11 @@ paths:
                     type: string
                     description: Private edit URL. Replace {field} with the field
                       name.
+                  editor:
+                    type: object
+                    description: Editable custom-metadata specs and current values
+                      for PATCH on the item metadata route.
+                    additionalProperties: true
           description: ''
         '404':
           content:
@@ -4223,6 +4403,11 @@ paths:
                     type: string
                     description: Private edit URL. Replace {field} with the field
                       name.
+                  editor:
+                    type: object
+                    description: Editable custom-metadata specs and current values
+                      for PATCH on the item metadata route.
+                    additionalProperties: true
                   children:
                     type: object
                     properties:
@@ -4911,6 +5096,11 @@ paths:
                     type: string
                     description: Private edit URL. Replace {field} with the field
                       name.
+                  editor:
+                    type: object
+                    description: Editable custom-metadata specs and current values
+                      for PATCH on the item metadata route.
+                    additionalProperties: true
           description: ''
       x-required-scope: metadata:read
   /api/v1/media/{media_type}/{source}/{media_id}/progress/:
@@ -5416,6 +5606,11 @@ paths:
                     type: string
                     description: Private edit URL. Replace {field} with the field
                       name.
+                  editor:
+                    type: object
+                    description: Editable custom-metadata specs and current values
+                      for PATCH on the item metadata route.
+                    additionalProperties: true
           description: ''
         '404':
           content:
@@ -5921,6 +6116,17 @@ paths:
         card; 'pause' also stores a resume point when it carries a position past the
         skim floor; 'stop' persists a durable watch/progress update; 'unwatch' retracts
         the recorded watch and clears the saved resume position.
+      parameters:
+      - in: query
+        name: min_progress
+        schema:
+          type: number
+          format: double
+          default: 90
+        description: Optional completion threshold percentage from 50 to 100 for 'stop'
+          events. Defaults to 90 when omitted. An explicit 'completed' flag still
+          wins, and a supplied threshold without a calculable progress value never
+          falls back to elapsed seconds.
       tags:
       - api
       requestBody:
@@ -6213,6 +6419,13 @@ paths:
         name: end_date
         schema:
           type: string
+      - in: query
+        name: lean
+        schema:
+          type: string
+        description: 1 leaves each streak type's ranked rows out (marked rankings_deferred);
+          read them with getStatisticsStreakRankings. They are tens of megabytes on
+          a long video or music history.
       - in: query
         name: media_type
         schema:
@@ -7908,6 +8121,88 @@ paths:
       x-required-scope: any
 components:
   schemas:
+    CapabilitiesApi:
+      type: object
+      description: API contract revision and the reviewed operations it covers.
+      properties:
+        version:
+          type: string
+        manifest_revision:
+          type: integer
+        contract_url:
+          type: string
+        documentation_url:
+          type: string
+        operations:
+          type: array
+          items:
+            type: string
+          description: Sorted "METHOD /path" pairs from the reviewed contract.
+      required:
+      - contract_url
+      - documentation_url
+      - manifest_revision
+      - operations
+      - version
+    CapabilitiesApplication:
+      type: object
+      description: Installed application release, kept separate from the API contract.
+      properties:
+        version:
+          type: string
+        debug:
+          type: boolean
+      required:
+      - debug
+      - version
+    CapabilitiesAuthentication:
+      type: object
+      description: Who may read the manifest and how capabilities relate to authorization.
+      properties:
+        required:
+          type: boolean
+        any_scope:
+          type: boolean
+        schemes:
+          type: array
+          items:
+            type: string
+        note:
+          type: string
+      required:
+      - any_scope
+      - note
+      - required
+      - schemes
+    CapabilitiesResponse:
+      type: object
+      description: Machine-readable server capabilities, versions and supported writes.
+      properties:
+        application:
+          $ref: '#/components/schemas/CapabilitiesApplication'
+        api:
+          $ref: '#/components/schemas/CapabilitiesApi'
+        authentication:
+          $ref: '#/components/schemas/CapabilitiesAuthentication'
+        scopes:
+          type: object
+          additionalProperties:
+            type: string
+          description: Scope identifier to the access it grants.
+        media_types:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/MediaTypeCapability'
+          description: Media type to its sources and writable fields.
+        imports:
+          $ref: '#/components/schemas/ImportCapabilities'
+      required:
+      - api
+      - application
+      - authentication
+      - imports
+      - media_types
+      - scopes
     CompleteEpisodeResponse:
       type: object
       description: Episode detail uses the same envelope with numbers inside details.
@@ -7931,6 +8226,9 @@ components:
           nullable: true
         max_progress:
           type: integer
+        max_progress_volumes:
+          type: integer
+          nullable: true
         episodes_left:
           type: integer
           nullable: true
@@ -8019,6 +8317,7 @@ components:
       - item_id
       - lists
       - max_progress
+      - max_progress_volumes
       - media_id
       - media_type
       - media_type_status
@@ -8055,6 +8354,9 @@ components:
           nullable: true
         max_progress:
           type: integer
+        max_progress_volumes:
+          type: integer
+          nullable: true
         episodes_left:
           type: integer
           nullable: true
@@ -8143,6 +8445,7 @@ components:
       - item_id
       - lists
       - max_progress
+      - max_progress_volumes
       - media_id
       - media_type
       - media_type_status
@@ -8183,6 +8486,9 @@ components:
           nullable: true
         max_progress:
           type: integer
+        max_progress_volumes:
+          type: integer
+          nullable: true
         episodes_left:
           type: integer
           nullable: true
@@ -8272,6 +8578,7 @@ components:
       - item_id
       - lists
       - max_progress
+      - max_progress_volumes
       - media_id
       - media_type
       - media_type_status
@@ -8285,6 +8592,167 @@ components:
       - title
       - total_episodes_left
       - tracked
+    ConsumptionBatchDetailResponse:
+      type: object
+      description: Stored per-item results and counts per outcome.
+      properties:
+        operation_id:
+          type: string
+        counts:
+          type: object
+          additionalProperties:
+            type: integer
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsumptionBatchResult'
+      required:
+      - counts
+      - operation_id
+      - results
+    ConsumptionBatchExecuteResponse:
+      type: object
+      description: 200 with stored results when everything already finished, else
+        202 queued.
+      properties:
+        operation_id:
+          type: string
+        task_id:
+          type: string
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsumptionBatchResult'
+      required:
+      - operation_id
+    ConsumptionBatchItemRequest:
+      type: object
+      description: One proposed consumption create, with the caller's stable reference.
+      properties:
+        client_ref:
+          type: string
+          maxLength: 255
+        media_type:
+          type: string
+        source:
+          type: string
+        media_id:
+          oneOf:
+          - type: string
+          - type: integer
+        status:
+          oneOf:
+          - type: integer
+          - type: string
+        score:
+          type: number
+          format: double
+          maximum: 10
+          minimum: 0
+          nullable: true
+        progress:
+          type: integer
+          nullable: true
+        progress_unit:
+          type: string
+        start_date:
+          type: string
+          description: ISO 8601 date or date-time accepted by this deployment.
+          nullable: true
+        end_date:
+          type: string
+          description: ISO 8601 date or date-time accepted by this deployment.
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+        season_number:
+          type: integer
+          nullable: true
+        library_media_type:
+          type: string
+          nullable: true
+        skip_if_existing:
+          $ref: '#/components/schemas/ConsumptionBatchSkip'
+      required:
+      - client_ref
+      - media_id
+      - media_type
+      - source
+    ConsumptionBatchPlanResponse:
+      type: object
+      description: Side-effect-free dry-run response.
+      properties:
+        dry_run:
+          type: boolean
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsumptionBatchResult'
+      required:
+      - dry_run
+      - results
+    ConsumptionBatchRequest:
+      type: object
+      description: Plan by default, or execute when `execute` is true.
+      properties:
+        execute:
+          type: boolean
+          default: false
+          description: Omit or set false for a side-effect-free dry run.
+        operation_id:
+          type: string
+          description: Required to execute; the stable idempotency key for the batch.
+          maxLength: 64
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsumptionBatchItemRequest'
+      required:
+      - items
+    ConsumptionBatchResult:
+      type: object
+      description: One item's planned or stored outcome.
+      properties:
+        client_ref:
+          type: string
+        outcome:
+          type: string
+          description: 'Dry run: would_create, would_append, skip, ambiguous, invalid,
+            unavailable or not_found. Execute: pending, running, created, skipped,
+            failed or interrupted.'
+        existing:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          description: The item's current consumptions, for caller-side decisions.
+        item:
+          type: object
+          additionalProperties: {}
+        errors: {}
+        detail: {}
+        consumption_id:
+          type: integer
+          nullable: true
+        progress_source:
+          type: string
+      required:
+      - client_ref
+      - outcome
+    ConsumptionBatchSkip:
+      type: object
+      description: Caller-declared duplicate equivalence for one batch item.
+      properties:
+        status:
+          oneOf:
+          - type: integer
+          - type: string
+          description: Only treat an existing entry with this status as equivalent.
+        overlaps:
+          type: boolean
+          description: Require the existing entry's dates to intersect the requested
+            start_date/end_date range.
     ConsumptionHistoryPage:
       type: object
       description: Bounded timeline of one viewer's physical entries.
@@ -8304,6 +8772,9 @@ components:
       properties:
         consumption_id:
           type: integer
+        entry_type:
+          type: string
+          description: The record consumption_id belongs to, such as movie or movieplay.
         created:
           type: string
           format: date-time
@@ -8321,6 +8792,9 @@ components:
         progress:
           type: number
           format: double
+          nullable: true
+        progress_volumes:
+          type: integer
           nullable: true
         progressed_at:
           type: string
@@ -8354,9 +8828,11 @@ components:
       - consumption_id
       - created
       - end_date
+      - entry_type
       - external_id
       - notes
       - progress
+      - progress_volumes
       - progressed_at
       - score
       - scored_at
@@ -8369,6 +8845,9 @@ components:
       properties:
         consumption_id:
           type: integer
+        entry_type:
+          type: string
+          description: The record consumption_id belongs to, such as movie or movieplay.
         created:
           type: string
           format: date-time
@@ -8386,6 +8865,9 @@ components:
         progress:
           type: number
           format: double
+          nullable: true
+        progress_volumes:
+          type: integer
           nullable: true
         progressed_at:
           type: string
@@ -8415,9 +8897,11 @@ components:
       - consumption_id
       - created
       - end_date
+      - entry_type
       - external_id
       - notes
       - progress
+      - progress_volumes
       - progressed_at
       - score
       - scored_at
@@ -8480,6 +8964,9 @@ components:
           type: string
           description: ISO 8601 date or date-time accepted by this deployment.
           nullable: true
+        undated:
+          type: boolean
+          description: Record the watch without a date instead of now.
         status:
           oneOf:
           - type: integer
@@ -8555,6 +9042,9 @@ components:
           format: uuid
         played_at:
           type: string
+        undated:
+          type: boolean
+          description: 'Episodes only: record the watch without a date.'
         operation_id:
           type: string
           format: uuid
@@ -8653,6 +9143,35 @@ components:
       - count
       - hastily_seconds
       - normally_seconds
+    ImportCapabilities:
+      type: object
+      description: Import discovery data derived from the dispatch maps.
+      properties:
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportServiceCapability'
+      required:
+      - services
+    ImportServiceCapability:
+      type: object
+      description: One import service, its transport and the modes it really executes.
+      properties:
+        service:
+          type: string
+        transport:
+          $ref: '#/components/schemas/TransportEnum'
+        credential:
+          type: string
+        modes:
+          type: array
+          items:
+            type: string
+      required:
+      - credential
+      - modes
+      - service
+      - transport
     InfoResponse:
       type: object
       description: Exact public info response.
@@ -8729,6 +9248,9 @@ components:
           type: number
           format: double
           nullable: true
+        progress_volumes:
+          type: integer
+          nullable: true
         episodes_left:
           type: integer
           nullable: true
@@ -8796,6 +9318,7 @@ components:
       - progress
       - progress_scope
       - progress_unit
+      - progress_volumes
       - progressed_at
       - rank
       - score
@@ -9128,6 +9651,28 @@ components:
       anyOf:
       - $ref: '#/components/schemas/TrackedMediaEnvelope'
       - $ref: '#/components/schemas/SyncMediaEnvelope'
+    MediaTypeCapability:
+      type: object
+      description: Writable fields a media type's tracker row and play rows actually
+        store.
+      properties:
+        sources:
+          type: array
+          items:
+            type: string
+        writable_fields:
+          type: array
+          items:
+            type: string
+        play_writable_fields:
+          type: array
+          items:
+            type: string
+          description: Present when the media type has its own play rows. These fields
+            can differ from the tracker row; do not assume the tracker set.
+      required:
+      - sources
+      - writable_fields
     MediaTypeStatus:
       type: object
       description: Whether the media type of this item is enabled for the user.
@@ -9159,6 +9704,10 @@ components:
         progress:
           type: number
           format: double
+          nullable: true
+        progress_volumes:
+          type: integer
+          minimum: 0
           nullable: true
         start_date:
           type: string
@@ -9566,6 +10115,10 @@ components:
           type: number
           format: double
           nullable: true
+        progress_volumes:
+          type: integer
+          minimum: 0
+          nullable: true
         start_date:
           type: string
           description: ISO 8601 date or date-time accepted by this deployment.
@@ -9640,6 +10193,9 @@ components:
           type: number
           format: double
           nullable: true
+        progress_volumes:
+          type: integer
+          nullable: true
         episodes_left:
           type: integer
           nullable: true
@@ -9698,6 +10254,7 @@ components:
       - progress
       - progress_scope
       - progress_unit
+      - progress_volumes
       - progressed_at
       - score
       - scored_at
@@ -9726,6 +10283,10 @@ components:
           type: number
           format: double
           nullable: true
+        progress_volumes:
+          type: integer
+          minimum: 0
+          nullable: true
         start_date:
           type: string
           description: ISO 8601 date or date-time accepted by this deployment.
@@ -9743,6 +10304,16 @@ components:
         image_url:
           type: string
           format: uri
+    TransportEnum:
+      enum:
+      - username
+      - token
+      - file
+      type: string
+      description: |-
+        * `username` - username
+        * `token` - token
+        * `file` - file
   securitySchemes:
     ApiKeyAuth:
       type: apiKey

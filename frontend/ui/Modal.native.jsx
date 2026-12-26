@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Modal as NativeModal, Pressable, StyleSheet, View } from 'react-native';
+import { SheetCard } from './SheetCard';
+import { Modal as NativeModal, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 
 const RailModalContext = createContext(null);
 const RailModalActiveContext = createContext(null);
@@ -59,11 +60,30 @@ export function ModalCloseButton(props) {
   return rail?.enabled ? null : <Pressable {...props} />;
 }
 
-export function RailModalHost() {
+// The read-only sheet presentation (A-EDITOR, C-SHEET-NAV): the shared card, hosted in this platform's Modal.
+export function ModalSheet({ open, onClose, ...card }) {
+  return <Modal visible={Boolean(open)} transparent animationType="fade" onRequestClose={onClose}>
+    <SheetCard open={open} onClose={onClose} CloseButton={ModalCloseButton} {...card} />
+  </Modal>;
+}
+
+// `fill` is for a host that covers a whole page rather than a sheet: it takes the full window height, so a
+// menu opened there sees the room below its trigger.
+export function RailModalHost({ fill = false }) {
   const active = useContext(RailModalActiveContext);
-  return active ? <View key={active.id} accessibilityViewIsModal role="dialog" style={styles.overlay}>
+  const { height } = useWindowDimensions();
+  // In a sheet, the host overlay is sized from the sheet's top edge. On iOS the sheet
+  // measures its content, so an absolute-fill overlay would centre dialogs in
+  // the full content height (below the fold), and a whole window height is
+  // still too tall for a half-height sheet: the dialog and its buttons land
+  // off screen. The sheet reports no offset of its own, so the overlay covers
+  // the space its smallest detent always shows (just over half the window) and
+  // the dialog centres there at any detent. Anchored menus measure this host
+  // themselves, so their window-coordinate placement is unaffected.
+  return active ? <View key={active.id} accessibilityViewIsModal role="dialog"
+    style={[styles.overlay, { height: fill ? height : Math.round(height * 0.55) }]}>
     {active.children}
   </View> : null;
 }
 
-const styles = StyleSheet.create({ overlay: { ...StyleSheet.absoluteFill, zIndex: 100, elevation: 100 } });
+const styles = StyleSheet.create({ overlay: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 100, elevation: 100 } });

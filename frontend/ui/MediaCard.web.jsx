@@ -2,17 +2,20 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from './Icon';
 import { openModal } from './ModalHost';
+import { watchAlpine } from './alpineScope.web';
 import { toggleListPin, useListPinned } from './sidebarPins.web';
 import { RatingStars } from './RatingStars';
 import { DropdownItem, DropdownMenu } from './DropdownMenu';
 import { saveQuickStatus } from './mediaCardQuickStatus.web';
+import { themePalette } from './themePalette';
 
 const quickStatuses = ['Planning', 'In progress', 'Paused', 'Completed', 'Dropped'];
 const quickStatusColors = { Planning: 'text-sky-400', 'In progress': 'text-indigo-400',
   Paused: 'text-orange-400', Completed: 'text-emerald-400', Dropped: 'text-red-400' };
-const quickPalette = { surface: 'var(--color-surface)', surfaceStrong: 'var(--color-surface)',
-  surfaceMuted: 'var(--color-surface-alt)', border: 'var(--color-border)', text: 'var(--color-text)',
-  textSecondary: 'var(--color-text)', overlay: 'rgba(0,0,0,.55)' };
+const quickPalette = themePalette(['surface', 'text', 'overlay', 'surfaceStrong:surface', 'textSecondary:text'], {
+  surfaceMuted: 'var(--color-surface-alt)',
+  border: 'var(--color-border)',
+});
 
 // The shared media card body. It renders the same class names the Django card
 // used, so every existing theme and layout rule keeps applying. Only the Search
@@ -317,12 +320,7 @@ const orderClass = 'min-w-9 h-9 px-2 bg-indigo-600 text-white rounded-md hover:b
 // Read one value from the page's Alpine scope (list order editing, bulk select) and keep it live.
 function usePageValue(host, read) {
   const [value, setValue] = useState(false);
-  useEffect(() => {
-    const Alpine = window.Alpine;
-    if (!host || !Alpine) return undefined;
-    const runner = Alpine.effect(() => setValue(!!read(Alpine.$data(host))));
-    return () => Alpine.release(runner);
-  }, [host]);
+  useEffect(() => (host ? watchAlpine(host, scope => setValue(!!read(scope))) : undefined), [host]);
   return value;
 }
 
@@ -699,8 +697,9 @@ export const MediaCard = React.memo(function MediaCard({
       className="absolute inset-0 h-full w-full object-contain" />
   </span> : <img decoding="sync" loading="lazy" alt={model.title} className={imgClass} style={aspectStyle} src={art.src}
     data-image-source={art.source} {...(model.video ? { 'data-image-fallback': art.fallback, 'data-image-fallback-on-small': 'true' } : {})} />;
-  const bar = model.progressBar;
-  const lineNodes = (model.lines || []).map((line, index) => <Line key={index} line={line} />);
+  const bar = live && 'progressBar' in live ? live.progressBar : model.progressBar;
+  const lineNodes = (((live && 'lines' in live) ? live.lines : model.lines) || [])
+    .map((line, index) => <Line key={index} line={line} />);
   const card = <>
     <div ref={visualRef} className={`media-card-visual relative${quickActive || quickOpen ? ' media-quick-status-active' : ''}`}>
       {model.recommend ? <div className="cursor-pointer">{art.src ? artwork : <div className={imgClass} style={aspectStyle} />}</div> : <a href={model.posterHref || model.href} {...(model.posterHref ? { 'data-resume-episode-link': 'true', 'hx-disable': '' } : model.boost ? { 'hx-boost': 'true' } : {})} {...(model.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})} onClick={(event) => {
@@ -784,8 +783,11 @@ export const MediaCard = React.memo(function MediaCard({
   ].filter(Boolean).join(' ');
   return <div ref={cardRef} className={rootClass}
     style={grid ? { '--card-title-rest-lines': '1', '--card-title-hover-lines': '3',
-      ...(model.aspectRatio ? { aspectRatio: Number(model.aspectRatio) } : null),
-      ...(model.highlighted ? { outline: '2px solid var(--color-link)', outlineOffset: '-2px' } : null) } : undefined}>
+      ...(model.aspectRatio ? { aspectRatio: Number(model.aspectRatio) } : null) } : undefined}>
     <div data-media-card-root="">{card}</div>
+    {/* Drawn over the poster: an outline on the card itself is painted underneath it. */}
+    {grid && model.highlighted && <div aria-hidden="true" data-media-card-highlight=""
+      style={{ position: 'absolute', inset: 0, zIndex: 30, pointerEvents: 'none',
+        border: '2px solid var(--color-link)', borderRadius: 'inherit' }} />}
   </div>;
 });

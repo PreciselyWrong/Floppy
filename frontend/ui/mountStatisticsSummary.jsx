@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { mountRoot } from '../settings/root';
 import { StatisticsView } from '../pages/StatisticsView';
 import { StatisticsActivityOverview } from './StatisticsSummary';
@@ -7,6 +7,11 @@ import { StatisticsPreferencesButton, StatisticsPreferencesModal } from './Stati
 import { readRail, rootStyle } from './rootStyle.web';
 import { useShelfCardWidth } from './shelfWidth.web';
 import { mergeSummary } from './statisticsSummaryMerge.mjs';
+import { deliverExport, exportActions, exportOptions } from './statisticsExport.web';
+import {
+  DAILY_KEY, interestKey, mergeRankings, mergeStory, mergeStreaks, missingStoryScope, storyKey, streakKey,
+} from './statisticsDeferred.mjs';
+import { useStatisticsDetail } from './statisticsDetail.web';
 
 function themeRadius(css) {
   const value = parseFloat(css.getPropertyValue('--theme-radius'));
@@ -92,7 +97,24 @@ function ToolbarAdapter({ host }) {
     return () => bridge.removeEventListener('stats-toolbar-state', update);
   }, [bridge]);
   const send = (name, detail) => bridge.dispatchEvent(new CustomEvent(`stats-toolbar-${name}`, { detail }));
-  return state ? <StatisticsToolbar {...state} palette={palette}
+  // The page owns the selected range and media filter; it hands over the address.
+  const exporter = useMemo(() => state?.exportUrl ? {
+    options: exportOptions(state.labels),
+    actions: exportActions(state.labels),
+    deliver: deliverExport,
+    load: async option => {
+      const response = await fetch(`${state.exportUrl(option.format)}&download=1`, { credentials: 'same-origin' });
+      if (!response.ok) throw new Error(`The server answered ${response.status}.`);
+      const filename = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '')?.[1];
+      const content = await response.text();
+      return {
+        filename: filename || `floppy-statistics.${option.format === 'csv' ? 'csv' : 'md'}`,
+        content_type: option.format === 'csv' ? 'text/csv' : 'text/markdown',
+        content,
+      };
+    },
+  } : undefined, [state]);
+  return state ? <StatisticsToolbar {...state} palette={palette} exporter={exporter}
     onChangeRange={range => send('range', range)}
     onChangeMediaTypes={types => send('media', types)}
     onCompareMode={mode => send('compare', mode)}
@@ -105,7 +127,6 @@ function PreferencesAdapter({ host }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const values = useMemo(() => ({
-    activity_history_view: host.dataset.activityHistoryView,
     duration_format: host.dataset.durationFormat,
     week_start_day: host.dataset.weekStartDay,
     rating_scale: host.dataset.ratingScale,
@@ -187,6 +208,20 @@ function Adapter({ props }) {
     };
   }, [validTypes]);
 
+  // Parts the page left out are read when first needed (statistics_detail).
+  const { results, request, version } = useStatisticsDetail(props.detailUrl);
+  const requestInterestMode = useCallback((mode, rating) => request(
+    interestKey(mode, rating), { section: 'interests', mode, rating: rating ? '1' : '0' },
+  ), [request]);
+  const requestStreakRankings = useCallback(kind => request(
+    streakKey(kind), { section: 'streak', kind },
+  ), [request]);
+  const requestDailyHours = useCallback(() => request(DAILY_KEY, { section: 'daily' }), [request]);
+  const missingScope = missingStoryScope(props.mediaStory, selectedTypes);
+  useEffect(() => {
+    if (missingScope) request(storyKey(missingScope), { section: 'story', scope: missingScope });
+  }, [missingScope, request]);
+
   const model = useMemo(() => {
     const single = selectedTypes.length === 1 ? selectedTypes[0] : null;
     const summary = single
@@ -203,8 +238,19 @@ function Adapter({ props }) {
       } : {},
       highlightGoals: props.highlightGoals || {},
       highlightCardWidth,
-      rankings: props.rankings,
-      insights: props.insights,
+      rankings: props.detailUrl && props.rankings
+        ? { ...mergeRankings(props.rankings, results), requestInterestMode }
+        : props.rankings,
+      mediaStory: mergeStory(props.mediaStory, results),
+      activity: props.detailUrl && props.activity ? {
+        ...props.activity,
+        dailyHours: results.get(DAILY_KEY)?.dailyHours || props.activity.dailyHours,
+        dailyDeferred: props.activity.dailyDeferred && !results.has(DAILY_KEY),
+        requestDailyHours,
+      } : props.activity,
+      insights: props.detailUrl && props.insights
+        ? { ...mergeStreaks(props.insights, results), requestStreakRankings }
+        : props.insights,
       rankingRange: props.rankingRange,
       mediaTypes: { selected: selectedTypes },
       scaleMax: props.scaleMax || 10,
@@ -213,13 +259,24 @@ function Adapter({ props }) {
       loading: false,
       error: false,
     };
-  }, [props, selectedTypes, highlightCardWidth]);
+  }, [props, selectedTypes, highlightCardWidth, results, version, requestInterestMode, requestDailyHours, requestStreakRankings]);
 
   function openHighlight(item) {
     if (item?.href) window.location.assign(item.href);
   }
 
   const translate = window.gettext || (message => message);
+  // Saved through the same form post as the preferences sheet.
+  function saveActivityChoice(key, value) {
+    const form = document.querySelector('[data-statistics-preferences-root]')?.dataset;
+    if (!form?.saveUrl) return;
+    fetch(form.saveUrl, {
+      method: 'POST',
+      headers: { 'X-CSRFToken': form.csrf },
+      body: new URLSearchParams({ [key]: value }),
+      keepalive: true,
+    }).catch(failure => console.warn('Statistics choice could not be saved', failure));
+  }
   return <StatisticsView
     title=""
     subtitle=""
@@ -249,8 +306,13 @@ function Adapter({ props }) {
         hoursShort: translate('hrs'),
         highlightsTitle: translate('Your Highlights'),
         highlightsCopy: translate('Standouts from your library this period.'),
+        title: translate('Your Media Story'),
+        copy: translate('Patterns in what held your attention over time.'),
+        emptyPeriod: translate('No activity'),
+        showPeriod: translate('Show story for'),
       }}
-      onSelectHighlight={openHighlight} />} />;
+      onSelectHighlight={openHighlight}
+      onActivityPreference={saveActivityChoice} />} />;
 }
 
 export function mountStatisticsSummary(host, props) {

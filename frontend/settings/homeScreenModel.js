@@ -9,7 +9,7 @@ const ASCENDING = ['author', 'popularity', 'runtime', 'start_date', 'title', 'ti
 // journal, History and Pinned Up Next rows always show the most recent first.
 const SHELF_STATUS = { shelf_resume: 'In progress', shelf_stale: 'In progress', shelf_unstarted: 'Planning', shelf_finished: 'Completed' };
 const RECENT_ONLY = ['recently_unrated', 'pinned_up_next', 'history', 'watch_history'];
-const ONE_PER_SECTION = ['recently_unrated', 'history', 'watch_history'];
+const ONE_PER_MEDIA_TYPE = ['recently_unrated', 'history', 'watch_history'];
 const EPISODE_FAMILIES = ['tv', 'anime', 'season'];
 const isShelf = rowType => Object.hasOwn(SHELF_STATUS, rowType);
 
@@ -27,11 +27,10 @@ export const mediaTypeValues = row => asList(row.filters?.media_types).filter(Bo
 export const hasFilterMenu = row => row.row_type === 'library_query' || row.row_type === 'watch_history' || isShelf(row.row_type);
 export const hasSortMenu = row => !RECENT_ONLY.includes(row.row_type);
 
-export function canAddRow(sections, section, rowType) {
-  const holds = candidate => (candidate.rows || []).some(row => row.row_type === rowType);
-  if (ONE_PER_SECTION.includes(rowType)) return !holds(section);
-  if (rowType === 'pinned_up_next') return !sections.some(holds);
-  return true;
+export function canAddRow(rows, mediaType, rowType) {
+  const existing = rows.filter(row => row.row_type === rowType);
+  if (ONE_PER_MEDIA_TYPE.includes(rowType)) return !existing.some(row => row.media_type === mediaType);
+  return rowType !== 'pinned_up_next' || !existing.length;
 }
 
 // The row whose cards can open the episode to continue instead of the series.
@@ -208,11 +207,14 @@ export function defaultFilters(section, rowType) {
 
 export function newRow(section, requestedType, clientId, copy) {
   const lastWatched = requestedType === 'last_watched';
-  const rowType = lastWatched ? 'library_query' : requestedType;
-  const sort = lastWatched ? 'end_date' : defaultSort(section, rowType);
+  const notYetRated = requestedType === 'not_yet_rated';
+  const preset = lastWatched || notYetRated;
+  const rowType = preset ? 'library_query' : requestedType;
+  const sort = preset ? 'end_date' : defaultSort(section, rowType);
   const row = {
     id: null,
     client_id: clientId,
+    media_type: section.media_type,
     enabled: true,
     custom_title: '',
     row_type: rowType,
@@ -232,6 +234,16 @@ export function newRow(section, requestedType, clientId, copy) {
     row.filters.progress = 'all';
     // Each watched episode is its own card; a show-level row would collapse a binge into one.
     if (row.filters.media_types.includes('tv')) row.filters.media_subviews = { tv: 'episodes' };
+  }
+  if (notYetRated) {
+    row.custom_title = copy.notYetRated;
+    row.filters.media_types = (section.available_media_types || []).filter(type => ['movie', 'tv'].includes(type));
+    row.filters.status = ['Completed'];
+    row.filters.rating = 'not_rated';
+    row.filters.progress = 'all';
+    // Seasons are the rating level to prompt for first; the display-level
+    // selector can switch this row to shows or episodes.
+    if (row.filters.media_types.includes('tv')) row.filters.media_subviews = { tv: 'seasons' };
   }
   return row;
 }
@@ -325,21 +337,21 @@ export function nextTagMode(mode = 'or') {
   return mode === 'and' ? 'or' : (mode === 'or' ? 'not' : 'and');
 }
 
-export function savePayload(sections) {
-  return sections.map(section => ({
-    media_type: section.media_type,
-    rows: (section.rows || []).map(row => ({
-      id: row.id,
-      enabled: row.enabled !== false,
-      custom_title: row.custom_title || '',
-      row_type: row.row_type,
-      custom_list_id: row.custom_list_id,
-      sort_by: row.sort_by,
-      direction: row.direction,
-      recent_show: row.recent_show || 'album',
-      open_last_episode: row.open_last_episode !== false,
-      hide_caught_up: row.row_type === 'up_next' && row.hide_caught_up === true,
-      filters: row.filters || {},
-    })),
+// The save payload is the flat, globally ordered row list (#2356): each row
+// carries its own media type, and the list order is the Home order.
+export function savePayload(rows) {
+  return (rows || []).map(row => ({
+    id: row.id,
+    media_type: row.media_type,
+    enabled: row.enabled !== false,
+    custom_title: row.custom_title || '',
+    row_type: row.row_type,
+    custom_list_id: row.custom_list_id,
+    sort_by: row.sort_by,
+    direction: row.direction,
+    recent_show: row.recent_show || 'album',
+    open_last_episode: row.open_last_episode !== false,
+    hide_caught_up: row.row_type === 'up_next' && row.hide_caught_up === true,
+    filters: row.filters || {},
   }));
 }

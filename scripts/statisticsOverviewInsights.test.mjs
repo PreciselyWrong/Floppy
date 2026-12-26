@@ -30,6 +30,7 @@ async function load() {
     alias: {
       'react-native': join(support, 'reactNativeStub.mjs'),
       'react-native-svg': join(support, 'reactNativeSvgStub.mjs'),
+      '@react-native-masked-view/masked-view': join(support, 'maskedViewStub.mjs'),
       'expo-image': join(support, 'expoImageStub.mjs'),
     },
     define: { 'process.env.NODE_ENV': '"development"' },

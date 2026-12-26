@@ -1,15 +1,19 @@
 from django.urls import path, register_converter
 
 from app import (
+    anime_seasons_views,
     checkin_views,
     converters,
     cover_views,
     episode_order_views,
     floppy_identity_views,
+    game_group_views,
     history_views,
     media_details_views,
     progress_views,
     public_review_views,
+    ratings_views,
+    review_views,
     views,
 )
 from app.discover import feeds as discover_feeds
@@ -19,11 +23,28 @@ register_converter(converters.SourceChecker, "source")
 
 
 urlpatterns = [
-    path("floppy/<str:kind>/<uuid:public_id>/", floppy_identity_views.detail, name="floppy_identity_detail"),
-    path("floppy/<str:kind>/<uuid:public_id>/action/", floppy_identity_views.action, name="floppy_identity_action"),
+    path(
+        "floppy/<str:kind>/<uuid:public_id>/",
+        floppy_identity_views.detail,
+        name="floppy_identity_detail",
+    ),
+    path(
+        "floppy/<str:kind>/<uuid:public_id>/action/",
+        floppy_identity_views.action,
+        name="floppy_identity_action",
+    ),
+    path(
+        "reviews/<uuid:review_uuid>/", review_views.review_detail, name="review_detail"
+    ),
+    path("user/<str:username>/reviews", review_views.user_reviews, name="user_reviews"),
     path("youtube-player", media_details_views.youtube_player, name="youtube_player"),
+    path("ratings/", ratings_views.ratings_page, name="ratings"),
     path("progress/", progress_views.progress_page, name="progress"),
-    path("progress/cancel-rewatch/", progress_views.cancel_progress_rewatch, name="cancel_progress_rewatch"),
+    path(
+        "progress/cancel-rewatch/",
+        progress_views.cancel_progress_rewatch,
+        name="cancel_progress_rewatch",
+    ),
     path(
         "reviews/preview/<source:source>/<media_type:media_type>/<path:media_id>/<str:title>",
         public_review_views.public_reviews_preview,
@@ -55,12 +76,27 @@ urlpatterns = [
         name="image_cache",
     ),
     path(
+        "local-archive/<str:token>",
+        views.serve_local_archive,
+        name="local_archive",
+    ),
+    path(
         "covers/<str:name>",
         cover_views.serve_local_cover,
         name="local_cover",
     ),
     path("", views.home, name="home"),
     path("discover", views.discover_page, name="discover"),
+    path(
+        "discover/anime-seasons/row",
+        anime_seasons_views.anime_season_row_fragment,
+        name="anime_season_row",
+    ),
+    path(
+        "discover/anime-seasons",
+        anime_seasons_views.anime_seasons_page,
+        name="anime_seasons",
+    ),
     path("discover/rows", views.discover_rows, name="discover_rows"),
     path("discover/refresh", views.refresh_discover, name="refresh_discover"),
     path("discover/action", views.discover_action, name="discover_action"),
@@ -91,6 +127,7 @@ urlpatterns = [
         name="toggle_pinned_provider",
     ),
     path("tags", views.tag_index, name="tag_index"),
+    path("tags/<int:tag_id>/people", views.tag_people, name="tag_people"),
     path("search", views.media_search, name="search"),
     path(
         "search/suggestions",
@@ -116,6 +153,11 @@ urlpatterns = [
         "details/music/artist/<int:artist_id>/<slug:artist_slug>/album/<int:album_id>/<slug:album_slug>/track/<int:track_id>/<slug:track_slug>/",
         views.music_track_details,
         name="music_track_details",
+    ),
+    path(
+        "details/music/artist/<int:artist_id>/<slug:artist_slug>/track/<int:track_id>/<slug:track_slug>/",
+        views.music_track_details_no_album,
+        name="music_track_details_no_album",
     ),
     path(
         "details/music/album/<int:album_id>/releases",
@@ -168,6 +210,11 @@ urlpatterns = [
         "update-score/<media_type:media_type>/<int:instance_id>",
         views.update_media_score,
         name="update_media_score",
+    ),
+    path(
+        "score-poll/<media_type:media_type>/<int:instance_id>",
+        views.detail_score_poll,
+        name="detail_score_poll",
     ),
     path(
         "update-episode-score/<int:season_id>/<int:episode_number>",
@@ -314,7 +361,9 @@ urlpatterns = [
         name="search_parent_season",
     ),
     path("statistics", views.statistics, name="statistics"),
+    path("statistics/export", views.statistics_export_view, name="statistics_export"),
     path("statistics/refresh", views.refresh_statistics, name="refresh_statistics"),
+    path("statistics/detail", views.statistics_detail, name="statistics_detail"),
     path(
         "statistics/preferences",
         views.update_statistics_preferences,
@@ -366,6 +415,18 @@ urlpatterns = [
         "studio/<source:source>/<str:studio_id>/<slug:name>",
         views.studio_detail,
         name="studio_detail",
+    ),
+    path(
+        "franchise/<source:source>/<str:group_id>/<slug:name>",
+        game_group_views.game_group_detail,
+        {"kind": "franchise"},
+        name="franchise_detail",
+    ),
+    path(
+        "collection/<source:source>/<str:group_id>/<slug:name>",
+        game_group_views.game_group_detail,
+        {"kind": "collection"},
+        name="collection_detail",
     ),
     path(
         "api/trakt-series-graph/<str:source>/<str:media_id>/",
@@ -434,6 +495,11 @@ urlpatterns = [
     ),
     path("music/album/<int:album_id>/", views.album_detail, name="album_detail"),
     path("music/track/<int:track_id>/", views.track_detail, name="track_detail"),
+    path(
+        "music/track/<int:track_id>/play/",
+        views.music_track_play,
+        name="music_track_play",
+    ),
     path(
         "music/album/<int:album_id>/update-score/",
         views.update_album_score,
@@ -648,6 +714,7 @@ urlpatterns = [
     ),
     path("tag_item_toggle", views.tag_item_toggle, name="tag_item_toggle"),
     path("tag_bulk_toggle", views.tag_bulk_toggle, name="tag_bulk_toggle"),
+    path("favorite_toggle", views.favorite_toggle, name="favorite_toggle"),
     path(
         "bulk/status",
         views.bulk_status_update,
@@ -667,6 +734,11 @@ urlpatterns = [
         "bulk/collection",
         views.bulk_collection_quick_add,
         name="bulk_collection_quick_add",
+    ),
+    path(
+        "bulk/delete",
+        views.bulk_delete,
+        name="bulk_delete",
     ),
     path("tag_create", views.tag_create, name="tag_create"),
     path("tag_delete", views.tag_delete, name="tag_delete"),

@@ -155,7 +155,7 @@ class PreferencesViewTests(TestCase):
             props["mediaTypeChipStyle"], self.user.home_media_type_chip_style
         )
         self.assertTrue(
-            any(section["media_type_chip_color"] for section in props["sections"])
+            any(section["media_type_chip_color"] for section in props["mediaTypes"])
         )
 
         response = self.client.post(
@@ -277,6 +277,21 @@ class PreferencesViewTests(TestCase):
                             expression,
                             r"selectedLabel: gettext\('[^'\r\n]*'\)",
                         )
+
+    def test_library_progress_controls_toggle_saves_and_sticks(self):
+        """Library Buttons opt-in saves from the form and survives partial posts."""
+        self.assertFalse(self.user.show_library_progress_controls)
+        response = self.client.post(
+            reverse("preferences"), {"show_library_progress_controls": "1"}, follow=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.show_library_progress_controls)
+
+        # A partial post that never names the field (the theme toggle) keeps it.
+        self.client.post(reverse("preferences"), {"theme": "light"})
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.show_library_progress_controls)
 
     def test_preferences_save_bar_renders_with_dirty_tracking_and_a11y(self):
         """Regression test for #796.

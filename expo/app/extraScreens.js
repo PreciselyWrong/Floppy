@@ -2,6 +2,7 @@ import MusicScreen from './screens/MusicScreen';
 import PeopleScreen from './screens/PeopleScreen';
 import CollectionScreen from './screens/CollectionScreen';
 import TagsScreen from './screens/TagsScreen';
+import TagPeopleScreen from './screens/TagPeopleScreen';
 import SettingsAdvancedScreen from './screens/SettingsAdvancedScreen';
 import AuthScreen from './screens/AuthScreen';
 import ErrorDocsScreen from './screens/ErrorDocsScreen';
@@ -11,6 +12,7 @@ import ConnectionsScreen from './screens/ConnectionsScreen';
 import MetadataReviewScreen from './screens/MetadataReviewScreen';
 import UtilitiesScreen from './screens/UtilitiesScreen';
 import OnboardingScreen from './screens/OnboardingScreen';
+import NetflixReviewScreen from './screens/NetflixReviewScreen';
 
 // Stack routes for ported screens that render from the drawer but are not
 // top-level tabs. Entries appear here as their surfaces reach real data.
@@ -19,6 +21,7 @@ export const EXTRA_SCREENS = {
   People: PeopleScreen,
   Collection: CollectionScreen,
   Tags: TagsScreen,
+  TagPeople: TagPeopleScreen,
   SettingsAdvanced: SettingsAdvancedScreen,
   Auth: AuthScreen,
   ErrorDocs: ErrorDocsScreen,
@@ -28,4 +31,5 @@ export const EXTRA_SCREENS = {
   MetadataReview: MetadataReviewScreen,
   Utilities: UtilitiesScreen,
   Onboarding: OnboardingScreen,
+  NetflixReview: NetflixReviewScreen,
 };

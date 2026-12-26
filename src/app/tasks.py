@@ -26,6 +26,10 @@ from app.models import (
 from app.providers.services import ProviderNotConfiguredError
 from app.services import game_lengths as game_length_services
 from app.services import trakt_popularity as trakt_popularity_service
+from app.tasks_playback_surface import (  # noqa: F401
+    reconcile_playback_surfaces,
+    refresh_playback_surfaces,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -194,6 +198,7 @@ from app.tasks_discover import (  # noqa: E402
 from app.tasks_episode import (  # noqa: E402
     populate_episode_runtime_data,
     populate_episode_runtime_queue,
+    reconcile_lowered_season_episode_counts,
 )
 from app.tasks_external_ids import (  # noqa: E402
     enqueue_due_external_ids_backfill_retries,
@@ -223,6 +228,7 @@ from app.tasks_genre import (  # noqa: E402
     populate_genre_backfill_queue,
     populate_genre_data_for_items,
     reconcile_genre_backfill,
+    refresh_genre_counts_task,  # noqa: F401  (registration only)
 )
 from app.tasks_igdb_ratings import (  # noqa: E402
     IGDB_RATINGS_BACKFILL_ITEMS_QUEUE_KEY,
@@ -330,11 +336,13 @@ from app.tasks_watch_state import (  # noqa: E402
     ensure_watch_state_repair,
 )
 from app.tasks_youtube_game import (  # noqa: E402,F401
+    backfill_podcast_categories,
     backfill_youtube_game_detail,
     backfill_youtube_game_tags,
     backfill_youtube_video_runtimes,
     lookup_youtube_game_tag,
     reconcile_youtube_watch_durations,
+    refresh_youtube_api_metadata,
 )
 
 RELEASE_BACKFILL_SOURCES = (
@@ -711,7 +719,7 @@ def build_statistics_days_task(user_id: int, start_token: str, end_token: str):
 
 @shared_task(name="Refresh item game lengths")
 def refresh_item_game_lengths(
-    item_id: int, force: bool = False, fetch_hltb: bool = True
+    item_id: int, force: bool = False, fetch_hltb: bool = True, user_id=None
 ):
     """Refresh persisted game-length metadata for a game item."""
     lock_key = game_length_services.get_game_lengths_refresh_lock_key(
@@ -731,11 +739,12 @@ def refresh_item_game_lengths(
             return {"updated": False, "reason": "unsupported_item"}
 
         try:
-            payload = game_length_services.refresh_game_lengths(
-                item,
-                force=force,
-                fetch_hltb=fetch_hltb,
-            )
+            with provider_key_scope(item, user_id):
+                payload = game_length_services.refresh_game_lengths(
+                    item,
+                    force=force,
+                    fetch_hltb=fetch_hltb,
+                )
         except Exception as exc:
             error_message = _exception_with_details(exc)
             _record_backfill_failure(
@@ -1525,6 +1534,7 @@ __all__ = [
     "reconcile_game_groups_backfill",
     "reconcile_genre_backfill",
     "reconcile_igdb_rating_backfill",
+    "reconcile_lowered_season_episode_counts",
     "reconcile_podcast_website_backfill",
     "reconcile_provider_backfill",
     "reconcile_trakt_popularity",
@@ -1540,3 +1550,4 @@ __all__ = [
     "warm_history_day_cache_coverage",
     "write_database_snapshot",
 ]
+from app.tasks_watch_together import copy_shared_watch_task  # noqa: E402, F401

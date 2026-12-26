@@ -1,9 +1,11 @@
 import { safeRedirectPath } from './authTransportCore.js';
+import { clockText } from './clockText.js';
 import { formatUserDate, loadDatePreferences } from './userDate.js';
 const listPath = listId => `/api/v1/lists/${encodeURIComponent(listId)}/`;
 const recommendationsPath = listId => `${listPath(listId)}recommendations/`;
 const tiersPath = listId => `/api/v1/lists/${encodeURIComponent(listId)}/tiers/`;
 const smartRulesPath = listId => `/api/v1/lists/${encodeURIComponent(listId)}/smart-rules/`;
+const sortDefaultPath = listId => `/api/v1/lists/${encodeURIComponent(listId)}/sort-default/`;
 
 // The API returns at most this many rows per request, so every list or
 // item page is fetched in turns of this size until the server reports the end.
@@ -123,6 +125,7 @@ function progressLabel(entry) {
     const rest = Math.round(minutes % 60);
     return `${hours ? `${hours}h${rest ? ` ${rest}m` : ''}` : `${rest}m`} played`;
   }
+  if (unit === 'seconds') return Number(progress) ? clockText(progress) : '';
   if (unit === 'plays') return `${progress} ${Number(progress) === 1 ? 'play' : 'plays'}`;
   if (unit === 'pages') return `${progress} pages`;
   if (unit === 'chapters') return `${progress} chapters`;
@@ -165,7 +168,7 @@ export function listItemsFromPayload(payload, offset = 0) {
       rank: entry.rank == null ? offset + index + 1 : Number(entry.rank) || offset + index + 1,
       cardShape: ['music', 'podcast'].includes(mediaType)
         ? 'square'
-        : ['game', 'video'].includes(mediaType) ? 'landscape' : 'poster',
+        : mediaType === 'video' ? 'landscape' : 'poster',
       image: { src: item.image || null, fallback: '', source: 'primary' },
       identity: {
         mediaType,
@@ -204,6 +207,35 @@ export function itemsPageFromPayload(payload) {
 export function tiersFromPayload(payload) {
   const tiers = Array.isArray(payload?.tiers) ? payload.tiers : [];
   return tiers.map(tier => ({ id: String(tier.id), name: tier.name || '', color: tier.color || '' }));
+}
+
+// The server saves sort defaults in the web vocabulary (`rating`); this
+// screen's FilterBar sorts by `score`, so pairs are translated both ways.
+export function nativeSortValue(serverSort) {
+  return serverSort === 'rating' ? 'score' : serverSort;
+}
+
+export function serverSortValue(nativeSort) {
+  return nativeSort === 'score' ? 'rating' : nativeSort;
+}
+
+function sortPairFromPayload(pair) {
+  if (!pair || !pair.sort) return null;
+  return {
+    sort: nativeSortValue(String(pair.sort)),
+    direction: pair.direction === 'asc' ? 'asc' : 'desc',
+  };
+}
+
+export function sortPreferenceFromPayload(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  return {
+    saved: sortPairFromPayload(payload.effective || payload),
+    source: String(payload.source || ''),
+    global: sortPairFromPayload(payload.global),
+    override: sortPairFromPayload(payload.override),
+    smartRule: sortPairFromPayload(payload.smart_rule),
+  };
 }
 
 export function applyTierPlacements(items, payload) {
@@ -403,6 +435,12 @@ export function searchResultsFromPayload(payload) {
   });
 }
 
+// Providers can repeat a title on the next page when their order shifts between requests.
+export function appendResults(shown, next) {
+  const ids = new Set(shown.map(row => row.id));
+  return [...shown, ...next.filter(row => !ids.has(row.id))];
+}
+
 export function searchPaginationFromPayload(payload) {
   const pagination = payload?.pagination || {};
   const total = Number(pagination.total) || 0;
@@ -513,6 +551,18 @@ export function createRemoteListActions(request) {
       if (mediaType) query.media_type = mediaType;
       return request(listPath(listId), { query });
     },
+    loadSortDefault({ listId }) {
+      return request(sortDefaultPath(listId));
+    },
+    saveSortDefault({ listId, scope, sort, direction }) {
+      if (scope === 'clear') {
+        return request(sortDefaultPath(listId), { method: 'DELETE' });
+      }
+      return request(sortDefaultPath(listId), {
+        method: 'PUT',
+        json: { scope, sort: serverSortValue(sort), direction },
+      });
+    },
     loadActivity({ listId }) {
       return request(`${listPath(listId)}activity/`);
     },
@@ -563,6 +613,21 @@ export function createRemoteListActions(request) {
     saveSmartRules({ listId, rules }) {
       return request(smartRulesPath(listId), { method: 'PUT', json: rules });
     },
+    /** Refresh every title of the list from its provider, in the background. */
+    syncListMetadata({ listId }) {
+      return request(`${listPath(listId)}metadata-sync/`, { method: 'POST' });
+    },
+    async loadListCovers({ listId }) {
+      const payload = await request(`${listPath(listId)}cover/`);
+      return { current: payload?.current || '', custom: Boolean(payload?.custom), candidates: payload?.candidates || [] };
+    },
+    /** Store a picked photo (base64) or a linked image as the list's cover. */
+    saveListCover({ listId, base64, url }) {
+      return request(`${listPath(listId)}cover/`, { method: 'POST', json: base64 ? { cover_base64: base64 } : { cover_url: url } });
+    },
+    removeListCover({ listId }) {
+      return request(`${listPath(listId)}cover/`, { method: 'DELETE' });
+    },
     syncSmartList({ listId }) {
       return request(`${listPath(listId)}smart-sync/`, { method: 'POST' });
     },
@@ -581,6 +646,11 @@ export function createRemoteListActions(request) {
     },
     exportList({ listId }) {
       return request(`${listPath(listId)}export/`);
+    },
+    loadItem({ item }) {
+      const identity = item.identity || item;
+      return request(`${mediaPath(identity)}/`, item.libraryMediaType
+        ? { query: { library_media_type: item.libraryMediaType } } : undefined);
     },
     addItem({ listId, item }) {
       const identity = item.identity || item;
@@ -683,6 +753,8 @@ export function createLocalListActions(reason) {
     reason,
     load: local,
     loadDetail: local,
+    loadSortDefault: local,
+    saveSortDefault: local,
     loadActivity: local,
     loadRecommendations: local,
     searchMedia: local,
@@ -695,11 +767,16 @@ export function createLocalListActions(reason) {
     loadSmartOptions: local,
     saveSmartRules: local,
     syncSmartList: local,
+    syncListMetadata: local,
+    loadListCovers: local,
+    saveListCover: local,
+    removeListCover: local,
     loadImportStatus: local,
     importCsv: local,
     importMdblist: local,
     importTrakt: local,
     exportList: local,
+    loadItem: local,
     addItem: local,
     removeItem: local,
     rateItem: local,

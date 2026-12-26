@@ -10,6 +10,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import OperationalError
@@ -40,6 +41,7 @@ from app.models import (
 from app.services.youtube_duration import reconcile_days
 from app.statistics_day_cache import _day_cache_key
 from app.statistics_goal_cards import _music_track_href, _podcast_href
+from app.statistics_rankings import _author_profile
 from app.templatetags import app_tags
 from integrations.models import ImportRun
 
@@ -52,6 +54,14 @@ class StatisticsSyncTestCase(TestCase):
 
     def setUp(self):
         cache.clear()
+        # A finished sync is out of date once the day changes, so run every test from
+        # midday: one that crosses the real midnight must not go stale by itself.
+        real_now = timezone.now
+        local = timezone.localtime()
+        shift = local.replace(hour=12, minute=0) - local
+        self.enterContext(
+            patch("django.utils.timezone.now", side_effect=lambda: real_now() + shift)
+        )
         # Non-eager tests must not inspect the developer's live broker queues.
         self.enterContext(
             patch("app.statistics_sync.higher_priority_task_waiting", return_value=False)
@@ -270,6 +280,17 @@ class SchemaUpgradeTests(StatisticsSyncTestCase):
             "music_album_details": {"artist_id": 1, "artist_slug": "artist", "album_id": 2, "album_slug": "album"},
             "podcast_show_detail": {"show_id": 3},
             "image_cache": {"token": "token"},
+            "floppy_identity_detail": {"kind": "tv", "public_id": "fe0a0701-dc75-437f-ab50-4e86aa84c301"},
+            **{
+                name: {"source": "tmdb", "media_id": "1", "title": "t", "season_number": 2, **extra}
+                for name, extra in (
+                    ("season_details", {}),
+                    ("anime_season_details", {}),
+                    ("episode_details", {"episode_number": 3}),
+                    ("anime_episode_details", {"episode_number": 3}),
+                )
+            },
+            "person_detail": {"source": "openlibrary", "person_id": "OL1A", "name": "author"},
         }
         for name, kwargs in routes.items():
             with self.subTest(name=name):
@@ -292,6 +313,11 @@ class SchemaUpgradeTests(StatisticsSyncTestCase):
         }))
         self.assertEqual(_podcast_href({"show_id": 3}), "/podcast/show/3/")
         self.assertTrue(app_tags.image_url("https://image.tmdb.org/a.jpg").startswith("/image-cache/"))
+        # A reading author with a person page (the authors ranking).
+        self.assertEqual(
+            _author_profile({"source": "openlibrary", "person_id": "OL1A", "name": "Ann Leckie"})["href"],
+            "/person/openlibrary/OL1A/ann-leckie",
+        )
 
     @NON_EAGER
     @patch(SYNC_TASK)
@@ -426,6 +452,32 @@ class BulkImportStatisticsTests(StatisticsSyncTestCase):
         self.assertEqual(self.state().generation, before)
         self.assertIsNone(self.state().full_sweep_requested_at)
 
+    def test_noop_import_never_looks_out_of_date_while_running(self):
+        self.full_sync()
+        before = self.state().generation
+        with statistics_sync.coalesce_import_changes(self.user.id) as changes:
+            self.assertEqual(self.state().generation, before)
+            changes["unchanged"] = True
+
+    def test_running_import_does_not_show_a_refresh(self):
+        self.full_sync()
+        run = ImportRun.objects.create(user=self.user, source="trakt")
+        with statistics_sync.coalesce_import_changes(self.user.id) as changes:
+            self.assertFalse(statistics_sync.background_refreshing(self.user.id))
+            changes["unchanged"] = True
+        run.status = ImportRun.Status.COMPLETED
+        run.save(update_fields=["status"])
+        self.assertFalse(statistics_sync.background_refreshing(self.user.id))
+
+    def test_killed_import_is_still_found_by_the_reconciler(self):
+        self.full_sync()
+        self.assertNotIn(self.user.id, statistics_sync.users_needing_sync())
+        # Enter and never leave, as a hard-killed worker does.
+        abandoned = statistics_sync.coalesce_import_changes(self.user.id)
+        abandoned.__enter__()
+        self.addCleanup(abandoned.__exit__, None, None, None)
+        self.assertIn(self.user.id, statistics_sync.users_needing_sync())
+
     def test_scoped_import_spends_the_sweep_it_requested_up_front(self):
         self.full_sync()
         with statistics_sync.coalesce_import_changes(self.user.id) as changes:
@@ -452,7 +504,7 @@ class BulkImportStatisticsTests(StatisticsSyncTestCase):
             finally:
                 statistics_sync._import_changes.reset(token)
             changes["unchanged"] = True
-        self.assertEqual(self.state().generation, before + 2)
+        self.assertEqual(self.state().generation, before + 1)
         self.assertIsNotNone(self.state().full_sweep_requested_at)
         self.assertTrue(StatisticsDirtyDay.objects.filter(user=self.user).exists())
 
@@ -463,7 +515,7 @@ class BulkImportStatisticsTests(StatisticsSyncTestCase):
             first = StatisticsDirtyDay.objects.get(user=self.user, day=self.day(3))
             self.mark([self.day(3), self.day(40)])
             statistics_sync.mark_aggregate(self.user.id, reason="item_metadata")
-            self.assertEqual(self.state().generation, before + 1)
+            self.assertEqual(self.state().generation, before)
             self.assertNotEqual(
                 StatisticsDirtyDay.objects.get(user=self.user, day=self.day(3)).token,
                 first.token,
@@ -965,7 +1017,9 @@ class SliceBoundTests(StatisticsSyncTestCase):
 
         self.assertEqual(result["status"], "continued")
         self.assertEqual(result["published"], {})
-        waiting.assert_called_with("interactive", 0)
+        waiting.assert_called_with(
+            "interactive", settings.CELERY_TASK_PRIORITY_INTERACTIVE
+        )
         self.assertTrue(StatisticsDirtyDay.objects.filter(user=self.user).exists())
 
         with patch(
@@ -1020,6 +1074,7 @@ class SliceBoundTests(StatisticsSyncTestCase):
         self.assertNotIn("slowest_range=-", line)
 
 
+@override_settings(TEST_RUN_HISTORY_REFRESH=True)
 class HighlightHistoryDayTests(StatisticsSyncTestCase):
     def test_a_day_built_for_a_highlight_is_kept_for_the_next_range(self):
         from app import history_cache_day_builder
@@ -1133,11 +1188,15 @@ class ReconcilerTests(StatisticsSyncTestCase):
         self.assertEqual(statistics_sync.users_needing_sync(), [self.user.id])
 
     def test_midnight_rollover_is_found_without_any_change(self):
-        self.full_sync()
-        self.assertEqual(statistics_sync.users_needing_sync(), [])
+        # Midday, so a run that crosses the real midnight cannot go stale by itself.
+        # The next one, so it is never before the sweep setUp requested on the real clock.
+        today = (timezone.localtime() + timedelta(days=1)).replace(hour=12)
+        with patch("django.utils.timezone.now", return_value=today):
+            self.full_sync()
+            self.assertEqual(statistics_sync.users_needing_sync(), [])
         generation = self.state().generation
 
-        tomorrow = timezone.now() + timedelta(days=1)
+        tomorrow = today + timedelta(days=1)
         with patch("django.utils.timezone.now", return_value=tomorrow):
             self.assertEqual(statistics_sync.users_needing_sync(), [self.user.id])
             result = self.full_sync()
