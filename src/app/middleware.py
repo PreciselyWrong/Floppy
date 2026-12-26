@@ -15,7 +15,7 @@ from django.db.utils import OperationalError
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, resolve_url
 from django.urls import reverse
-from django.utils import translation
+from django.utils import timezone, translation
 
 from app import db_diagnostics, request_timing, stall_watchdog
 from app.db_retry import (
@@ -35,6 +35,7 @@ from app.interactive_requests import (
 from app.models import Sources
 from app.providers import services
 from app.services.sync_lock import is_stale_switch_address
+from users.signals import SESSION_RENEWED_AT_KEY, apply_session_duration
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +88,29 @@ class UserLanguageMiddleware:
         finally:
             translation.deactivate()
         return response
+
+
+class SessionRenewalMiddleware:
+    """Restart a signed-in session's duration when it is used, at most once a day.
+
+    A session otherwise ends a fixed time after sign-in however often it is
+    used. Renewing daily keeps an active device signed in without the session
+    write on every request that SESSION_SAVE_EVERY_REQUEST would cost.
+    """
+
+    RENEW_AFTER_SECONDS = 60 * 60 * 24
+
+    def __init__(self, get_response):
+        """Initialize the middleware."""
+        self.get_response = get_response
+
+    def __call__(self, request):
+        """Renew the session before the view runs."""
+        if settings.SESSION_COOKIE_NAME in request.COOKIES and request.user.is_authenticated:
+            renewed_at = request.session.get(SESSION_RENEWED_AT_KEY, 0)
+            if timezone.now().timestamp() - renewed_at >= self.RENEW_AFTER_SECONDS:
+                apply_session_duration(None, request, request.user)
+        return self.get_response(request)
 
 
 class NoStoreHtmlMiddleware:

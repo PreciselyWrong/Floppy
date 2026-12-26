@@ -13,11 +13,13 @@ Upstream publie une version `v*` chaque vendredi vers 3 h. La cible est la derni
 5. **Fichiers générés.** `npx @tailwindcss/cli -i ./src/static/css/input.css -o ./src/static/css/main.css` puis `npm run build:ui`. Depuis `v26.12.24`, `src/static/ui/` est ignoré par Git et construit par le `Dockerfile` : en cas de conflit sur ces fichiers, `git rm -r --cached src/static/ui` puis reconstruire.
 6. **Portes (toutes vertes, sinon pas de publication).**
    - `uv run --no-sync ruff check src`
+   - `scripts/audit_dependencies.sh` (failles connues des dépendances)
    - `SECRET=test-only uv run --no-sync python src/manage.py makemigrations --check --dry-run`
    - migration complète sur une base SQLite vide (`FLOPPY_DATA_DIR=<dossier temporaire du scratchpad>`)
    - `SECRET=test-only scripts/test.sh --shards 8` (suite rapide complète, environ 8 min ; en série elle dépasse son délai)
    - `npm run check:ui`, `npm run check:ui-architecture`, `npm run test:js-logic`, `npm run test:ui-render`
    `check:ui-architecture` compare à `HEAD` : le juger après le commit de fusion, et vérifier avec `UI_ARCH_BASE=<tag>` que seuls des contrôles déjà présents dans la fork ressortent.
+   Les workflows GitHub `Lint` et `Latest Health` sont désactivés sur la fork : leurs règles visent les PR et les migrations d'upstream. Ces portes locales les remplacent.
    Le préflight ne se juge que sur Unraid (étape 10) : en local, Redis et la base ne tournent pas.
    Un test rouge se corrige à la racine. Ne jamais affaiblir un test, le sauter, ni retirer une fonction de la fork pour passer.
 7. **Commit.** Message `chore: sync custom with dannyvfilms/Floppy <tag>`, corrections éventuelles en commits séparés.

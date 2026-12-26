@@ -488,6 +488,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "app.middleware.SessionRenewalMiddleware",
     "app.middleware.ProviderCredentialUserMiddleware",
     "app.middleware.UserLanguageMiddleware",
     "app.middleware.DiscoverWarmupMiddleware",
@@ -812,8 +813,8 @@ SESSION_CACHE_ALIAS = "default"
 # Deliberately NOT setting SESSION_SAVE_EVERY_REQUEST: it would slide the
 # expiry on activity, but at the cost of a session UPDATE on every request.
 # On SQLite that is write-lock pressure on the hot path - the same class of
-# fragility this section exists to fix. Session lifetime therefore stays fixed
-# from login, per the user's session_duration preference.
+# fragility this section exists to fix. SessionRenewalMiddleware restarts the
+# user's session_duration at most once a day of use instead.
 
 
 # Password validation

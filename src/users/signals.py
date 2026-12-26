@@ -5,8 +5,12 @@ from django.db import connection
 from django.db.models.signals import post_migrate
 from django.db.utils import OperationalError, ProgrammingError
 from django.dispatch import receiver
+from django.utils import timezone
 
 from users.demo import ensure_demo_user
+
+# When the session last took its full duration; SessionRenewalMiddleware reads it.
+SESSION_RENEWED_AT_KEY = "session_renewed_at"
 
 
 def _demo_user_schema_ready():
@@ -41,6 +45,7 @@ def apply_session_duration(sender, request, user, **kwargs):
     duration = getattr(user, "session_duration", None)
     if duration is not None:
         request.session.set_expiry(duration)
+    request.session[SESSION_RENEWED_AT_KEY] = timezone.now().timestamp()
 
 
 @receiver(post_migrate)
